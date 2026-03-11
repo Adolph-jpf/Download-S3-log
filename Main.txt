@@ -1,0 +1,535 @@
+Option Explicit
+
+Public IsMoreDevices As Boolean    'Bool to set if more than 1 device is selected from Device List
+Public IsMoreTesterIDs As Boolean    'Bool to set if more than 1 Tester ID is selected from Tester List
+Public CurrentArea As TestArea
+Public CurrentSite As FactorySite
+Public ListOption As String 'List option to throw to FormChooseList
+Public SingleLotID As String
+Public Get_R_Product As Boolean 'sets if R_product information is selected by user
+Public TBStartColumn As Long    'provides the column index of the 1st TB column
+
+
+Public Const OPTIONDEVICE = "Devices"
+Public Const OPTIONTESTER = "Tester ID"
+Public Const OPTIONLOTTYPE = "Lot Type"
+Public Const OPTIONSTEPNAME = "Step Name"
+Public Const CUSTOMLOTIDCOLUMN = 1
+Public Const CUSTOMDEVICECOLUMN = 2
+Public Const CUSTOMTBCOLUMN = 3
+
+
+Enum FactorySite
+    SDSS = 0
+    SDSM = 1
+    PTI = 2
+End Enum
+
+Enum TestArea
+    MemoryTest = 0
+    SystemTest = 1
+End Enum
+
+
+
+Public Sub SetWSOutputHeaders(Area As TestArea)
+
+    With WSOutput
+        If Area = MemoryTest Then
+    
+        
+        ElseIf Area = SystemTest Then
+        
+        
+        Else
+            'unknown test area
+        End If
+    End With
+    
+End Sub
+
+Public Sub FormatWorksheets()
+    With WSOutput
+        .Rows(1).Interior.Pattern = xlSolid
+        .Rows(1).Interior.PatternColorIndex = xlAutomatic
+        .Rows(1).Interior.Color = 65535
+        .Rows(1).Interior.TintAndShade = 0
+        .Rows(1).Interior.PatternTintAndShade = 0
+        .Rows(1).Font.Bold = True
+        .UsedRange.NumberFormat = "General" 'set all items as general first
+        .Columns(6).NumberFormat = "[$-409]m/d/yy h:mm AM/PM;@" 'starttime
+        .Columns(7).NumberFormat = "[$-409]m/d/yy h:mm AM/PM;@" 'endtime
+        .Columns(11).NumberFormat = "[$-409]m/d/yy h:mm AM/PM;@" 'db upload time
+        .Columns.AutoFit
+        .Activate
+        .Cells(2, 3).Select
+    End With
+    
+
+    
+End Sub
+
+Public Sub PrintOutput(OutputString As String)
+    FormMain.OutputBox.Text = FormMain.OutputBox.Text & vbCrLf & _
+                                                                Format(Now, "mm/dd/yyyy hh:mm:ss") & " " & OutputString
+    DoEvents
+    
+End Sub
+
+
+
+Public Function fnDateFromWeek(iWeekDday As Integer, Optional iWeek As Integer, Optional iYear As Integer)
+  ' get the date from a certain day in a certain week in a certain year
+'  Dim iYear As Integer
+'  iYear = Year(Now)
+  If iWeek = 0 Then iWeek = Application.WorksheetFunction.WeekNum(Now, vbMonday)
+  If iYear = 0 Then iYear = Year(Now)
+  fnDateFromWeek = DateSerial(iYear, 1, ((iWeek - 1) * 7) _
+          + iWeekDday - Weekday(DateSerial(iYear, 1, 1), vbMonday) + 1)
+
+End Function
+
+Public Function PopulateWW() As Boolean
+    ' add week, quarter, month based on endtime 2019/10/31
+    Dim CurrentRow As Long
+    Dim StartColumn As Long
+    Dim EndTimeColumn As Long
+    Dim WWRow As Long
+    Dim Year As String
+    
+    Call PrintOutput("Populate Work Weeks, Quarter, Month...")
+    'determine the last non-empty column number
+'    StartColumn = WSOutput.Cells(1, WSOutput.Cells.Columns.Count).End(xlToLeft).Column
+    On Error GoTo ErrHandler
+    EndTimeColumn = Application.WorksheetFunction.Match("ENDTIME", WSOutput.Rows(1), 0)
+    StartColumn = EndTimeColumn
+    WSOutput.Columns(StartColumn + 1).Insert    'week
+    WSOutput.Columns(StartColumn + 1).Insert    'quarter
+    WSOutput.Columns(StartColumn + 1).Insert    'month
+    WSOutput.Cells(1, StartColumn + 1) = "WW"
+    WSOutput.Cells(1, StartColumn + 2) = "Quarter"
+    WSOutput.Cells(1, StartColumn + 3) = "Month"
+    WSOutput.Columns(StartColumn + 1).NumberFormat = "General"
+    WSOutput.Columns(StartColumn + 2).NumberFormat = "General"
+    WSOutput.Columns(StartColumn + 3).NumberFormat = "General"
+    If SQLGetWWRange(Format(Application.WorksheetFunction.Small(WSOutput.Columns(EndTimeColumn), 1), "mm/dd/yyyy hh:nn:ss AM/PM"), _
+                                                Format(Application.WorksheetFunction.Large(WSOutput.Columns(EndTimeColumn), 1), "mm/dd/yyyy hh:nn:ss AM/PM")) = False Then Exit Function
+    
+    CurrentRow = 2
+    Do While WSOutput.Cells(CurrentRow, 1) <> ""
+        WWRow = 1
+        Do While WSWorkWeek.Cells(WWRow, 1) <> ""
+            If WSOutput.Cells(CurrentRow, EndTimeColumn) >= WSWorkWeek.Cells(WWRow, 1) And _
+                        WSOutput.Cells(CurrentRow, EndTimeColumn) <= WSWorkWeek.Cells(WWRow, 2) Then
+                WSOutput.Cells(CurrentRow, StartColumn + 1) = WSWorkWeek.Cells(WWRow, 3) & "W" & Right("0" & WSWorkWeek.Cells(WWRow, 4), 2)
+                Exit Do
+            End If
+            WWRow = WWRow + 1
+        Loop
+        If WSOutput.Cells(CurrentRow, StartColumn + 1) = "" Then WSOutput.Cells(CurrentRow, StartColumn + 1) = "??"
+        
+        Year = Format(WSOutput.Cells(CurrentRow, StartColumn), "yyyy")  'year
+        WSOutput.Cells(CurrentRow, StartColumn + 2) = Year & "Q" & Application.WorksheetFunction.Ceiling(Month(WSOutput.Cells(CurrentRow, StartColumn)) / 3, 1)
+        WSOutput.Cells(CurrentRow, StartColumn + 3) = Year & "M" & Format(WSOutput.Cells(CurrentRow, StartColumn), "m")
+        
+        CurrentRow = CurrentRow + 1
+    Loop
+
+'ENDTIME
+    PopulateWW = True
+ErrHandler:
+        Call PrintOutput("Error occured in Work Weeks population. No work week column will be added.")
+End Function
+
+'match detailed product info to summary data
+Public Function MatchProductInfo() As Boolean
+    Dim CurrentRow As Long
+    Dim StartColumn As Long
+    Dim DataColumn As Long
+
+    Call PrintOutput("Populate Product Info...")
+    'determine the last non-empty column number
+    StartColumn = WSOutput.Cells(1, WSOutput.Cells.Columns.Count).End(xlToLeft).Column
+    StartColumn = StartColumn - 1   'shifted left to remove the "product" column in WSDetailedProduct
+    CurrentRow = 1
+    DataColumn = 2
+    Do While WSDetailedProduct.Cells(1, DataColumn) <> ""
+        WSOutput.Cells(CurrentRow, StartColumn + DataColumn) = WSDetailedProduct.Cells(1, DataColumn)
+        DataColumn = DataColumn + 1
+    Loop
+    DataColumn = DataColumn - 1 'total number of data columns
+    
+    If DataColumn = 0 Then
+        MatchProductInfo = True
+        Exit Function
+    End If
+    
+    CurrentRow = 2
+    Dim i As Long
+    On Error Resume Next
+    Do While WSOutput.Cells(CurrentRow, 1) <> ""
+        For i = 2 To DataColumn
+            WSOutput.Cells(CurrentRow, StartColumn + i) = Application.WorksheetFunction.VLookup(WSOutput.Cells(CurrentRow, 2), WSDetailedProduct.Columns("A:Z"), i, False)
+        Next
+        CurrentRow = CurrentRow + 1
+    Loop
+    On Error GoTo 0
+    MatchProductInfo = True
+    
+End Function
+
+
+Function trysomething(InputLotID As String)
+    Dim TempInputLotID As String
+    Dim LotIDCount As String
+    Dim CurrentCommaPosition As Integer
+    'validate if there's multiple inputs, or if there's any errors highlight in advance
+    'format: XXX,XXX,XXX
+    'validate if there is no comma, highlight as 1 lot only
+    'validate if there are blanks between commas, remove duplicates
+    'list lot IDs in output window
+    LotIDCount = 0
+    If InputLotID <> "" Then
+        LotIDCount = 1
+        TempInputLotID = InputLotID
+        CurrentCommaPosition = InStr(1, TempInputLotID, ",")
+        Do While CurrentCommaPosition > 0
+            If CurrentCommaPosition = 1 Then
+                MsgBox "Invalid lot ID entry. Multiple commas with no lot ID found. Please check!", _
+                vbCritical, "Mutiple Commas Found"
+                Exit Function
+            End If
+            LotIDCount = LotIDCount + 1
+            TempInputLotID = Right(TempInputLotID, Len(TempInputLotID) - CurrentCommaPosition)
+            CurrentCommaPosition = InStr(1, TempInputLotID, ",")
+        Loop
+    End If
+End Function
+
+'Feb 3,2017 this sub's logic is vastly modified to support ST requirements.
+'lot quantity always uses the first 1st pass summary file (if there are multiple 1sts, only use the first one)
+'First yield always uses the first 1st pass summary file (if there are multiple 1sts, only use the first one)
+'Final yield always uses 1st pass total quantity less final summary's rejects. (if there are multiple retests, only use the last one)
+Public Function CreateFinalReport(CBFH_Bin5NoRetest As Boolean, CBST_Bin5NoRetest As Boolean)
+    Dim R_Product_Col As Integer    'this is the column index in case r_product is selected or not
+    Dim ST_Col As Integer    'this is the column index in case ST is selected or not
+    Dim i As Long
+        
+    With WSFinal
+        .UsedRange.Clear
+        .Cells(1, 1) = "DEVICE"
+        .Cells(1, 2) = "LOTNUMBER"
+        .Cells(1, 3) = "STEPNAME"
+        .Cells(1, 4) = "1st STARTTIME"
+        .Cells(1, 5) = "Final ENDTIME"
+        .Cells(1, 6) = "WW"
+        .Cells(1, 7) = "Quarter"
+        .Cells(1, 8) = "Month"
+        .Cells(1, 9) = "PGM"
+        .Cells(1, 10) = "TESTER"
+        .Cells(1, 11) = "HIFIX"
+        .Cells(1, 12) = "1ST YIELD %"
+        .Cells(1, 13) = "TOTAL"
+        .Cells(1, 14) = "BIN1"
+        .Cells(1, 15) = "BIN2"
+        .Cells(1, 16) = "BIN3"
+        .Cells(1, 17) = "BIN4"
+        .Cells(1, 18) = "BIN5"
+        .Cells(1, 19) = "BIN6"
+        .Cells(1, 20) = "BIN7"
+        .Cells(1, 21) = "BIN8"
+        .Cells(1, 22) = "FINAL YIELD %"
+        .Cells(1, 23) = "RETEST TOTAL"
+        .Cells(1, 24) = "BIN1"
+        .Cells(1, 25) = "BIN2"
+        .Cells(1, 26) = "BIN3"
+        .Cells(1, 27) = "BIN4"
+        .Cells(1, 28) = "BIN5"
+        .Cells(1, 29) = "BIN6"
+        .Cells(1, 30) = "BIN7"
+        .Cells(1, 31) = "BIN8"
+        .Cells(1, 32) = "Recovery %"
+        .Cells(1, 33) = "RT Times"
+
+        If Get_R_Product = True Then
+            .Cells(1, 34) = "PACKAGE"
+            .Cells(1, 35) = "TECHNOLOGY"
+            .Cells(1, 36) = "CELLBIT"
+            .Cells(1, 37) = "DIEQTY"
+            .Cells(1, 38) = "MTECH"
+            .Cells(1, 39) = "BD"
+            R_Product_Col = 6
+        Else
+            R_Product_Col = 0
+        End If
+        If CurrentArea = SystemTest Then
+            .Cells(1, 34 + R_Product_Col) = "FW"
+            .Cells(1, 35 + R_Product_Col) = "FWUPGRADE"
+'            .Cells(1, 36 + R_Product_Col) = "PGMREVISION"
+'            .Cells(1, 37 + R_Product_Col) = "REVISION"
+            .Cells(1, 36 + R_Product_Col) = "REVISION"  ' merge PGMRevision and PGM 2019/10/31
+            
+            Call SortOutputByLotAndTime
+            ST_Col = 3
+        Else
+            ST_Col = 0
+        End If
+        If TBStartColumn > 0 Then   'there is TB info. set the columns out
+            i = 0
+            Do While WSOutput.Cells(1, TBStartColumn + i) <> ""
+                .Cells(1, 34 + R_Product_Col + ST_Col + i) = WSOutput.Cells(1, TBStartColumn + i)
+                i = i + 1
+            Loop
+        End If
+        .Rows(1).Font.Bold = True
+        .Rows(1).Interior.Color = 65535 'yellow fill
+    End With
+    
+    'Establish the column numbers for each parameter============================
+    Dim COLPackage As Integer, COLTech As Integer, COLCellBit As Integer, COLDieQty As Integer, COLMtech As Integer, COLDevice As Integer
+    Dim COLLotNumber As Integer, COLStepName As Integer, COLStartTime As Integer, COLEndTime As Integer
+    Dim COLWW As Integer, COLQuarter As Integer, COLMonth As Integer, COLPGM As Integer
+    Dim COLTester As Integer, COLHiFix As Integer, COLTotal As Integer, COLBin1 As Integer
+    Dim COLFW As Integer, COLFWUpgrade As Integer, COLRevision As Integer   'COLPGMRevision As Integer,
+    Dim COLBD As Integer
+    
+    
+    COLDevice = Application.WorksheetFunction.Match("DEVICE", WSOutput.Rows(1), 0)
+    COLLotNumber = Application.WorksheetFunction.Match("LOTNUMBER", WSOutput.Rows(1), 0)
+    COLStepName = Application.WorksheetFunction.Match("STEPNAME", WSOutput.Rows(1), 0)
+    COLStartTime = Application.WorksheetFunction.Match("STARTTIME", WSOutput.Rows(1), 0)
+    COLEndTime = Application.WorksheetFunction.Match("ENDTIME", WSOutput.Rows(1), 0)
+    COLWW = Application.WorksheetFunction.Match("WW", WSOutput.Rows(1), 0)
+    COLQuarter = Application.WorksheetFunction.Match("Quarter", WSOutput.Rows(1), 0)
+    COLMonth = Application.WorksheetFunction.Match("Month", WSOutput.Rows(1), 0)
+    COLPGM = Application.WorksheetFunction.Match("PGM", WSOutput.Rows(1), 0)
+    COLTester = Application.WorksheetFunction.Match("TESTER", WSOutput.Rows(1), 0)
+    COLHiFix = Application.WorksheetFunction.Match("HIFIX", WSOutput.Rows(1), 0)
+    COLTotal = Application.WorksheetFunction.Match("TOTAL", WSOutput.Rows(1), 0)
+    COLBin1 = Application.WorksheetFunction.Match("BIN1", WSOutput.Rows(1), 0)
+    If Get_R_Product = True Then
+        COLPackage = Application.WorksheetFunction.Match("PACKAGETYPE", WSOutput.Rows(1), 0)
+        COLTech = Application.WorksheetFunction.Match("TECHNOLOGY", WSOutput.Rows(1), 0)
+        COLCellBit = Application.WorksheetFunction.Match("CELLBIT", WSOutput.Rows(1), 0)
+        COLDieQty = Application.WorksheetFunction.Match("DIEQTY", WSOutput.Rows(1), 0)
+        COLMtech = Application.WorksheetFunction.Match("MTECH", WSOutput.Rows(1), 0)
+        COLBD = Application.WorksheetFunction.Match("BD", WSOutput.Rows(1), 0)
+    End If
+    If CurrentArea = SystemTest Then
+        COLFW = Application.WorksheetFunction.Match("FW", WSOutput.Rows(1), 0)
+        COLFWUpgrade = Application.WorksheetFunction.Match("FWUPGRADE", WSOutput.Rows(1), 0)
+        'COLPGMRevision = Application.WorksheetFunction.Match("PGMREVISION", WSOutput.Rows(1), 0)
+        COLRevision = Application.WorksheetFunction.Match("REVISION", WSOutput.Rows(1), 0)
+    End If
+
+    'Establish the column numbers for each parameter END============================
+
+    
+    
+    Dim CurrentOutputRow As Integer
+    Dim CurrentFinalRow As Integer
+    Dim CurrentRescreenCount As Integer
+    Dim ThisIsNewRow As Boolean
+    
+    CurrentOutputRow = 2
+    CurrentFinalRow = 1
+    CurrentRescreenCount = 0
+    ThisIsNewRow = True
+    Do While WSOutput.Cells(CurrentOutputRow, 1) <> ""
+        'establish if this output row is related to this final row.
+        'If it is, then only perform "update" of this final row.
+        'otherwise, create a new final row.
+        'same device, lotnumber, step, PGM
+        If WSOutput.Cells(CurrentOutputRow, COLDevice) = WSFinal.Cells(CurrentFinalRow, 1) _
+            And WSOutput.Cells(CurrentOutputRow, COLLotNumber) = WSFinal.Cells(CurrentFinalRow, 2) _
+            And WSOutput.Cells(CurrentOutputRow, COLStepName) = WSFinal.Cells(CurrentFinalRow, 3) _
+            And WSOutput.Cells(CurrentOutputRow, COLPGM) = WSFinal.Cells(CurrentFinalRow, 9) Then
+        'as long as matches, always assume it to be retest data.
+        
+            WSFinal.Cells(CurrentFinalRow, 5) = WSOutput.Cells(CurrentOutputRow, COLEndTime) 'end time
+            
+            
+            WSFinal.Cells(CurrentFinalRow, 23) = WSOutput.Cells(CurrentOutputRow, COLTotal) 'Total - same as 1st.
+            WSFinal.Cells(CurrentFinalRow, 25) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 1) 'final bin 2
+            WSFinal.Cells(CurrentFinalRow, 26) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 2) 'final bin 3
+            WSFinal.Cells(CurrentFinalRow, 27) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 3) 'final bin 4
+            WSFinal.Cells(CurrentFinalRow, 28) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 4) 'final bin 5
+            WSFinal.Cells(CurrentFinalRow, 29) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 5) 'final bin 6
+            WSFinal.Cells(CurrentFinalRow, 30) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 6) 'final bin 7
+            WSFinal.Cells(CurrentFinalRow, 31) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 7) 'final bin 8
+            
+            ' if FH or ST bin5 do the retest, then Bin1 = total - (retest Bin2~8) else Bin1 = total -(retest bin2~8 + 1st bin5)
+            If (CBFH_Bin5NoRetest = True And WSOutput.Cells(CurrentOutputRow, COLStepName) = "FH") Or (CBST_Bin5NoRetest = True And InStr("T7,T1,T8,T4,TL", WSOutput.Cells(CurrentOutputRow, COLStepName)) > 0) Then
+            
+                WSFinal.Cells(CurrentFinalRow, 24) = (WSFinal.Cells(CurrentFinalRow, 13) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 25) - WSFinal.Cells(CurrentFinalRow, 26) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 27) - WSFinal.Cells(CurrentFinalRow, 28) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 29) - WSFinal.Cells(CurrentFinalRow, 30) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 31) - WSFinal.Cells(CurrentFinalRow, 18)) 'final bin 1 = total - bin2-8 - 1st bin5)
+
+            Else
+            
+                WSFinal.Cells(CurrentFinalRow, 24) = (WSFinal.Cells(CurrentFinalRow, 13) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 25) - WSFinal.Cells(CurrentFinalRow, 26) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 27) - WSFinal.Cells(CurrentFinalRow, 28) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 29) - WSFinal.Cells(CurrentFinalRow, 30) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 31)) 'final bin 1 = total - bin2-8)            End If
+            End If
+            
+            
+            If WSFinal.Cells(CurrentFinalRow, 13) > 0 Then
+                WSFinal.Cells(CurrentFinalRow, 22) = Round(WSFinal.Cells(CurrentFinalRow, 24) _
+                                                                                                         / WSFinal.Cells(CurrentFinalRow, 13) * 100, 2)
+                                                                                                        'final yield = final bin1/total * 100
+                WSFinal.Cells(CurrentFinalRow, 32) = Round((WSFinal.Cells(CurrentFinalRow, 24) _
+                                                                                            - WSFinal.Cells(CurrentFinalRow, 14)) _
+                                                                                            / WSFinal.Cells(CurrentFinalRow, 13) * 100, 2)
+                                                                                            'recovery % = (final bin 1 - 1st bin 1) / total * 100
+            End If
+
+            WSFinal.Cells(CurrentFinalRow, 33) = WSFinal.Cells(CurrentFinalRow, 33) + 1      'RT Times
+
+            If TBStartColumn > 0 Then   'there is TB info. set the columns out
+                i = 0
+                Do While WSOutput.Cells(1, TBStartColumn + i) <> ""
+                    WSFinal.Cells(CurrentFinalRow, 34 + R_Product_Col + ST_Col + i) = WSOutput.Cells(CurrentOutputRow, TBStartColumn + i)
+                    i = i + 1
+                Loop
+            End If
+
+
+        ElseIf InStr(1, UCase(WSOutput.Cells(CurrentOutputRow, 5)), "1ST") > 0 Then
+            'this is new data. confirm if this is 1st pass first then create a new final row data
+            CurrentFinalRow = CurrentFinalRow + 1
+            CurrentRescreenCount = 0
+        
+            WSFinal.Cells(CurrentFinalRow, 1) = WSOutput.Cells(CurrentOutputRow, COLDevice) 'Device
+            WSFinal.Cells(CurrentFinalRow, 2) = WSOutput.Cells(CurrentOutputRow, COLLotNumber) 'Lot number
+            WSFinal.Cells(CurrentFinalRow, 3) = WSOutput.Cells(CurrentOutputRow, COLStepName) 'Step name
+            WSFinal.Cells(CurrentFinalRow, 4) = WSOutput.Cells(CurrentOutputRow, COLStartTime) 'start time
+            WSFinal.Cells(CurrentFinalRow, 5) = WSOutput.Cells(CurrentOutputRow, COLEndTime) 'end time
+            WSFinal.Cells(CurrentFinalRow, 6) = WSOutput.Cells(CurrentOutputRow, COLWW) 'work week WW
+            WSFinal.Cells(CurrentFinalRow, 7) = WSOutput.Cells(CurrentOutputRow, COLQuarter) 'work quarter
+            WSFinal.Cells(CurrentFinalRow, 8) = WSOutput.Cells(CurrentOutputRow, COLMonth) 'work month
+            
+            WSFinal.Cells(CurrentFinalRow, 9) = WSOutput.Cells(CurrentOutputRow, COLPGM) 'PGM
+            WSFinal.Cells(CurrentFinalRow, 10) = WSOutput.Cells(CurrentOutputRow, COLTester) 'Tester
+            WSFinal.Cells(CurrentFinalRow, 11) = WSOutput.Cells(CurrentOutputRow, COLHiFix) 'Hifix
+            WSFinal.Cells(CurrentFinalRow, 12) = WSOutput.Cells(CurrentOutputRow, 15) '1st yield
+            WSFinal.Cells(CurrentFinalRow, 13) = WSOutput.Cells(CurrentOutputRow, COLTotal) 'Total
+            WSFinal.Cells(CurrentFinalRow, 14) = WSOutput.Cells(CurrentOutputRow, COLBin1) '1st bin 1
+            WSFinal.Cells(CurrentFinalRow, 15) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 1) '1st bin 2
+            WSFinal.Cells(CurrentFinalRow, 16) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 2) '1st bin 3
+            WSFinal.Cells(CurrentFinalRow, 17) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 3) '1st bin 4
+            WSFinal.Cells(CurrentFinalRow, 18) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 4) '1st bin 5
+            WSFinal.Cells(CurrentFinalRow, 19) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 5) '1st bin 6
+            WSFinal.Cells(CurrentFinalRow, 20) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 6) '1st bin 7
+            WSFinal.Cells(CurrentFinalRow, 21) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 7) '1st bin 8
+            
+            'below data is same as 1st since we assume there is no rescreen data yet.
+            WSFinal.Cells(CurrentFinalRow, 23) = WSOutput.Cells(CurrentOutputRow, COLTotal) 'Total - same as 1st.
+            WSFinal.Cells(CurrentFinalRow, 25) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 1) 'final bin 2
+            WSFinal.Cells(CurrentFinalRow, 26) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 2) 'final bin 3
+            WSFinal.Cells(CurrentFinalRow, 27) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 3) 'final bin 4
+            WSFinal.Cells(CurrentFinalRow, 28) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 4) 'final bin 5
+            WSFinal.Cells(CurrentFinalRow, 29) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 5) 'final bin 6
+            WSFinal.Cells(CurrentFinalRow, 30) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 6) 'final bin 7
+            WSFinal.Cells(CurrentFinalRow, 31) = WSOutput.Cells(CurrentOutputRow, COLBin1 + 7) 'final bin 8
+            
+            WSFinal.Cells(CurrentFinalRow, 24) = (WSFinal.Cells(CurrentFinalRow, 13) _
+                                                                                        - WSFinal.Cells(CurrentFinalRow, 25) - WSFinal.Cells(CurrentFinalRow, 26) _
+                                                                                        - WSFinal.Cells(CurrentFinalRow, 27) - WSFinal.Cells(CurrentFinalRow, 28) _
+                                                                                        - WSFinal.Cells(CurrentFinalRow, 29) - WSFinal.Cells(CurrentFinalRow, 30) _
+                                                                                        - WSFinal.Cells(CurrentFinalRow, 31)) 'final bin 1 = total - bin2-8)
+            If WSFinal.Cells(CurrentFinalRow, 13) > 0 Then
+                WSFinal.Cells(CurrentFinalRow, 22) = Round(WSFinal.Cells(CurrentFinalRow, 24) _
+                                                                                                         / WSFinal.Cells(CurrentFinalRow, 13) * 100, 2)
+                                                                                                        'final yield = final bin1/total * 100
+            End If
+            WSFinal.Cells(CurrentFinalRow, 32) = 0 'recovery %
+            WSFinal.Cells(CurrentFinalRow, 33) = 0 'RT Times
+            
+            If Get_R_Product = True Then
+                WSFinal.Cells(CurrentFinalRow, 34) = WSOutput.Cells(CurrentOutputRow, COLPackage) 'Package
+                WSFinal.Cells(CurrentFinalRow, 35) = WSOutput.Cells(CurrentOutputRow, COLTech) 'Technology
+                WSFinal.Cells(CurrentFinalRow, 36) = WSOutput.Cells(CurrentOutputRow, COLCellBit) 'Cellbit
+                WSFinal.Cells(CurrentFinalRow, 37) = WSOutput.Cells(CurrentOutputRow, COLDieQty) 'DieQty
+                WSFinal.Cells(CurrentFinalRow, 38) = WSOutput.Cells(CurrentOutputRow, COLMtech) 'Mtech
+                WSFinal.Cells(CurrentFinalRow, 39) = WSOutput.Cells(CurrentOutputRow, COLBD) 'BD
+            End If
+                
+            If CurrentArea = SystemTest Then
+                WSFinal.Cells(CurrentFinalRow, 34 + R_Product_Col) = WSOutput.Cells(CurrentOutputRow, COLFW) 'FW
+                WSFinal.Cells(CurrentFinalRow, 35 + R_Product_Col) = WSOutput.Cells(CurrentOutputRow, COLFWUpgrade) 'FWUPGRADE
+'                WSFinal.Cells(CurrentFinalRow, 36 + R_Product_Col) = WSOutput.Cells(CurrentOutputRow, COLPGMRevision) 'PGMREVISION
+'                WSFinal.Cells(CurrentFinalRow, 37 + R_Product_Col) = WSOutput.Cells(CurrentOutputRow, COLRevision) 'REVISION
+                WSFinal.Cells(CurrentFinalRow, 36 + R_Product_Col) = WSOutput.Cells(CurrentOutputRow, COLRevision) 'REVISION
+            End If
+            If TBStartColumn > 0 Then   'there is TB info. set the columns out
+                i = 0
+                Do While WSOutput.Cells(1, TBStartColumn + i) <> ""
+                    WSFinal.Cells(CurrentFinalRow, 34 + R_Product_Col + ST_Col + i) = WSOutput.Cells(CurrentOutputRow, TBStartColumn + i)
+                    i = i + 1
+                Loop
+            End If
+                        
+        Else
+            'otherwise, ignore this line.
+            Debug.Print "Output row ignored: " & CurrentOutputRow
+        End If  'end if same device, lotnumber, step, PGM
+            
+        CurrentOutputRow = CurrentOutputRow + 1
+    Loop
+    
+    'format this worksheet
+    With WSFinal
+        .UsedRange.NumberFormat = "General" 'set all items as general first
+        .Columns(4).NumberFormat = "[$-409]m/d/yy h:mm AM/PM;@"
+        .Columns(5).NumberFormat = "[$-409]m/d/yy h:mm AM/PM;@"
+        .Columns.AutoFit
+        .Select
+        .Cells(2, 3).Select
+    End With
+End Function
+
+
+'Sub sorts the output worksheet by lot ID and lot end time to resolve sorting by sumfile name not suitable for SHRACK
+'summaries when generating final report
+Public Sub SortOutputByLotAndTime()
+    WSOutput.Sort.SortFields.Clear
+    WSOutput.Sort.SortFields.Add Key:=WSOutput.Columns(3) _
+        , SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+    WSOutput.Sort.SortFields.Add Key:=WSOutput.Columns(7) _
+        , SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+    With WSOutput.Sort
+        .SetRange WSOutput.UsedRange
+        .Header = xlYes
+        .MatchCase = False
+        .Orientation = xlTopToBottom
+        .SortMethod = xlPinYin
+        .Apply
+    End With
+End Sub
+
+'Prompts user if TB query is going to be large. Returns false if user decides not to query TB.
+Public Function LargeTBQueryWarning() As Boolean
+    
+    LargeTBQueryWarning = True
+    If WSOutput.Range("A:A").Cells.SpecialCells(xlCellTypeConstants).Count > TBQUERYROWLIMIT * 3 Then
+        If MsgBox("Large test summary data requires large TB query. " & vbCrLf & "This may take at least " & _
+                            WorksheetFunction.RoundUp(WSOutput.Range("A:A").Cells.SpecialCells(xlCellTypeConstants).Count / TBQUERYROWLIMIT / 2, 0) & _
+                            " minutes. " & vbCrLf & _
+                            "Continue to query TB?", vbYesNo, "Large TB Warning") = vbNo Then
+            LargeTBQueryWarning = False
+            Exit Function
+        End If
+    End If
+
+End Function
+
+'ensure custom worksheet's contents are not erased
+Public Sub SetCustomHeader()
+    WSCustom.Cells(1, 1) = "LOT"
+    WSCustom.Cells(1, 2) = "Device/" & vbCrLf & "Part Number"
+    WSCustom.Cells(1, 3) = "Test Block Nums"
+End Sub

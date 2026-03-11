@@ -1,0 +1,49 @@
+Option Explicit
+
+Private Const LogDirectory = "\\cvpmrtip01.ad.shared\Testops Tool\log\"  '"\\cvpmrtip01.sdcorp.global.sandisk.com\Testops Tool\log\"
+
+Public Sub CreateLog()
+    Dim LogFileName As String
+    Dim LogString As String
+    Dim CurrentRow As Integer
+    On Error GoTo KillCreateLog 'this is non-critical error. if there is error, skip the whole sub.
+    
+    LogFileName = "Query log " & Format(Now, "yyyymmdd") & ".log"
+    LogString = Format(Now, "yyyy/mm/dd hh:nn:ss") & _
+                            " hostname:" & Environ$("computername") & _
+                            "; user:" & Environ$("username") & _
+                            "; toolrev:" & GetThisToolVersion & "; "
+    CurrentRow = 2
+
+    Do While WSSummary.Cells(CurrentRow, 1) <> ""
+        LogString = LogString & WSSummary.Cells(CurrentRow, 1) & WSSummary.Cells(CurrentRow, 2) & "; "
+        CurrentRow = CurrentRow + 1
+    Loop
+
+    Open LogDirectory & LogFileName For Append As #1
+    Print #1, LogString
+    Close #1
+KillCreateLog:
+
+End Sub
+
+Public Sub CreateErrorLog(ErrorString As String)
+    Dim LogFileName As String
+    Dim LogString As String
+    Dim CurrentRow As Integer
+    On Error GoTo KillCreateLog 'this is non-critical error. if there is error, skip the whole sub.
+    
+    LogFileName = "Query log " & Format(Now, "yyyymmdd") & ".log"
+    LogString = Format(Now, "yyyy/mm/dd hh:nn:ss") & _
+                            " hostname:" & Environ$("computername") & _
+                            "; user:" & Environ$("username") & _
+                            "; toolrev:" & GetThisToolVersion & "; Error:"
+
+
+    Open LogDirectory & LogFileName For Append As #1
+    Print #1, LogString & ErrorString
+    Close #1
+KillCreateLog:
+
+End Sub
+

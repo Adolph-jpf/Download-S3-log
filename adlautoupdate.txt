@@ -1,0 +1,122 @@
+Option Explicit
+
+'Sub checks for newer xls, if available, prompts user to close current xls and auto-load new xls.
+Private Const UIPath = "\\cvpmrtip01.ad.shared\Testops Tool\" '"\\cvpmrtip01.sdcorp.global.sandisk.com\Testops Tool\" 20210223
+Private Const UIName = "TestOps Lot Yield Tool.xlsm"
+Private Const FILEATTRIBUTESCOMMENT = 24
+
+Private Function APath() As String
+
+If Right$(ThisWorkbook.Path, 1) <> "\" Then
+APath = ThisWorkbook.Path & "\"
+Else
+APath = ThisWorkbook.Path
+End If
+
+End Function
+
+'Assumes this EXE will close immediately after calling this batch file, and that the file to copy over exists
+Public Sub UpdateEXE()
+
+Open APath & "UpdateUI.bat" For Output As #1
+    Print #1, ":start"
+    Print #1, "@echo off"
+    Print #1, "cls"
+    Print #1, "del " & Chr$(34) & APath & ActiveWorkbook.Name & Chr$(34)
+    Print #1, "if  exist " & Chr$(34) & APath & ActiveWorkbook.Name & Chr$(34) & " goto start"
+    Print #1, "copy " & Chr$(34) & UIPath & UIName & Chr$(34) & " " & Chr$(34) & APath & UIName & Chr$(34)
+    Print #1, "START " & Chr$(34) & Chr$(34) & " " & Chr$(34) & APath & UIName & Chr$(34)
+    Print #1, "del " & Chr$(34) & APath & "UpdateUI.bat" & Chr$(34)
+    Close #1
+    Shell APath & "UpdateUI.bat", vbHide
+    
+End Sub
+
+
+Public Function CheckNewUI() As Boolean
+Dim Owndirectoryexe
+
+
+Owndirectoryexe = APath & ActiveWorkbook.Name
+CheckNewUI = False
+'Validate with old version using FileDateTime
+If FileFolderExists(UIPath & UIName) Then
+
+    'new method by comparing version numbers.
+    If GetThisToolVersion <> "" Then    'this WB is already using the new version numbering method.
+        If GetLatestToolVersion > GetThisToolVersion Then
+            If MsgBox("Tool update is available. Do you want to update now? " & vbCrLf _
+                & "Current version: " & GetThisToolVersion & vbCrLf _
+                & "New version: " & GetLatestToolVersion & vbCrLf & _
+                "(Note: the older version tool will be deleted and replaced with new version.)" _
+                , vbYesNo, "Auto-Update") = vbYes Then
+                CheckNewUI = True
+                UpdateEXE
+                ThisWorkbook.Close SaveChanges:=False
+            End If
+        End If
+
+
+    'if version number on current file does not exist, fall back to the old method.
+    ElseIf FileDateTime(UIPath & UIName) > FileDateTime(Owndirectoryexe) Then
+
+
+        If MsgBox("Tool update is available. Do you want to update now? " & vbCrLf _
+            & "Current version: " & FileDateTime(Owndirectoryexe) & vbCrLf _
+            & "New version: " & FileDateTime(UIPath & UIName) & vbCrLf & _
+            "(Note: the older version tool will be deleted and replaced with new version.)" _
+            , vbYesNo, "Auto-Update") = vbYes Then
+            CheckNewUI = True
+            UpdateEXE
+            ThisWorkbook.Close SaveChanges:=False
+        End If
+
+    End If
+
+End If
+
+End Function
+
+''disable auto-update
+'Public Function CheckNewUI() As Boolean
+'    CheckNewUI = False
+'End Function
+
+'========================================================
+'Function determines if given file or folder exists
+'Author       : Ken Puls (www.excelguru.ca)
+Public Function FileFolderExists(strFullPath As String) As Boolean
+    Dim fso As New FileSystemObject
+    If fso.FileExists(strFullPath) = True Then
+        FileFolderExists = True
+    ElseIf fso.FolderExists(strFullPath) = True Then
+        FileFolderExists = True
+    Else
+        FileFolderExists = False
+    End If
+
+EarlyExit:
+On Error GoTo 0
+
+End Function
+
+
+'Modified from Source: https://forums.techguy.org/threads/getting-file-properties-with-objfolder-getdetailsof-objfolderitem-156.1037229/
+'Use this in future.
+Public Function GetLatestToolVersion() As String 'based on attribute comment (24)
+    Dim sFile As Variant
+    Dim oShell: Set oShell = CreateObject("Shell.Application")
+    Dim oDir:   Set oDir = oShell.Namespace(UIPath)
+    Dim oFile As Object
+    Set oFile = oDir.parsename(UIName)
+    
+    GetLatestToolVersion = oDir.GetDetailsOf(oFile, FILEATTRIBUTESCOMMENT)
+
+End Function
+
+Public Function GetThisToolVersion() As String 'based on attribute comment (24)
+    GetThisToolVersion = ThisWorkbook.BuiltinDocumentProperties("Comments")
+End Function
+
+
+

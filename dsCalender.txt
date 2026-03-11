@@ -1,0 +1,280 @@
+'SOURCE: http://shutupdean.com/blog/2014/09/18/vba-calendar-userform-control/
+'From CalendarControl.xlsm
+
+
+Option Explicit
+
+Public Event DateSelected(ByVal dt As Date)
+
+Private Const HorizontalSpacer As Single = 1
+Private Const VerticalSpacer As Single = 1
+Private Const TopStart As Single = 8
+Private Const FrameWidth As Single = 219
+
+Private m_lBorderColor As Long '= &H80000001
+Private m_lDefaultBackColor As Long ' = &H80000005
+Private m_lCurrentDayBackColor As Long '= &H8000000D
+Private m_lInitialDayBackColor As Long '= &HFF8080
+Private m_lTitleForeColor As Long '= &H800000
+Private m_lMouseDownBackColor As Long  '= &H800000
+Private m_lMouseDownForeColor As Long '  = &H80000005
+
+Private m_iCalendarMonth As Integer
+Private m_iCalendarDay As Integer
+Private m_iCalendarYear As Integer
+
+Private WithEvents lblLeft As MSForms.Label
+Private WithEvents lblRight As MSForms.Label
+Private WithEvents m_cControlEvents As clsControlEvents
+
+Private lblMonthYear As MSForms.Label
+Private m_oParentFrame As MSForms.Frame
+Private m_lOldBackColor As Long
+Private m_lOldForeColor As Long
+
+Private m_dInitialDate As Date
+
+'---- Public Methods
+Public Property Get InitialDate() As Date
+    InitialDate = m_dInitialDate
+End Property
+Public Property Let InitialDate(ByVal NewValue As Date)
+    m_dInitialDate = NewValue
+End Property
+Public Sub Initialize(ByRef ParentFrame As MSForms.Frame, Optional ByVal InitialDate As Date = 0)
+    Dim idx As Integer
+    Dim lbl As MSForms.Label
+    Dim fLeft As Single
+    Dim fTop As Single
+    Dim fBottom As Single
+    Dim dt As Date
+    
+    Set m_cControlEvents = New clsControlEvents
+    
+    Set m_oParentFrame = ParentFrame
+    m_oParentFrame.Width = FrameWidth
+    
+    If InitialDate <> 0 Then Me.InitialDate = InitialDate
+    If Me.InitialDate = 0 Then
+        m_iCalendarDay = Day(Now)
+        m_iCalendarMonth = Month(Now)
+        m_iCalendarYear = Year(Now)
+    Else
+        m_iCalendarDay = Day(Me.InitialDate)
+        m_iCalendarMonth = Month(Me.InitialDate)
+        m_iCalendarYear = Year(Me.InitialDate)
+    End If
+
+    If Len(ParentFrame.Caption) <> 0 Then
+        fTop = TopStart
+    End If
+    
+    fLeft = HorizontalSpacer
+    Set lblLeft = m_oParentFrame.Controls.Add("Forms.Label.1", "lblLeft", True)
+    With lblLeft
+        .Font.Name = "Marlett"
+        .Font.Size = 16
+        .Caption = "3"
+        .AutoSize = True
+        .Top = fTop
+        .Left = HorizontalSpacer
+        .BorderStyle = fmBorderStyleSingle
+    End With
+    
+    Set lblRight = m_oParentFrame.Controls.Add("Forms.Label.1", "lblRight", True)
+    With lblRight
+        .Font.Name = "Marlett"
+        .Font.Size = 16
+        .Caption = "4"
+        .AutoSize = True
+        .Top = fTop
+        .Left = m_oParentFrame.InsideWidth - .Width - HorizontalSpacer * 2
+        .BorderStyle = fmBorderStyleSingle
+    End With
+    
+    Set lblMonthYear = m_oParentFrame.Controls.Add("Forms.Label.1", "lblMonthYear", True)
+    With lblMonthYear
+        .Top = fTop
+        .Font.Name = "Arial"
+        .Font.Size = 14
+        .Font.Bold = True
+        .ForeColor = TitleForeColor
+        .Left = lblLeft.Left + lblLeft.Width
+        .Width = lblRight.Left - .Left
+        .TextAlign = fmTextAlignCenter
+        .Height = lblRight.Height
+    End With
+
+    fTop = lblLeft.Top + lblLeft.Height + (VerticalSpacer * 4)
+        
+    For idx = 1 To 7
+        Set lbl = m_oParentFrame.Controls.Add("Forms.Label.1", "lblWeekDay" & idx, True)
+        lbl.Caption = WeekdayName(idx, True, vbSunday)
+        lbl.BorderColor = BorderColor
+        lbl.Width = 30
+        lbl.Left = fLeft
+        lbl.BorderStyle = fmBorderStyleSingle
+        lbl.TextAlign = fmTextAlignCenter
+        lbl.Font.Bold = True
+        lbl.Top = fTop
+        fLeft = fLeft + lbl.Width + HorizontalSpacer
+    Next idx
+
+    fTop = fTop + lbl.Height + (VerticalSpacer * 2)
+    fLeft = HorizontalSpacer
+    
+    For idx = 1 To 42
+        Set lbl = m_oParentFrame.Controls.Add("Forms.Label.1", "lblDay" & idx, True)
+        lbl.BorderStyle = fmBorderStyleSingle
+        lbl.TextAlign = fmTextAlignCenter
+        lbl.Caption = idx
+        lbl.Width = 30
+        lbl.BackColor = DefaultBackColor
+        lbl.Move fLeft, fTop
+        If idx Mod 7 = 0 Then
+            fLeft = HorizontalSpacer
+            fTop = fTop + lbl.Height
+        Else
+            fLeft = fLeft + lbl.Width + HorizontalSpacer
+        End If
+        
+        If lbl.Top + lbl.Height + VerticalSpacer > fBottom Then
+            fBottom = lbl.Top + lbl.Height + VerticalSpacer
+        End If
+        m_cControlEvents.AddHandler lbl
+    Next idx
+
+    m_oParentFrame.Height = (m_oParentFrame.Height - m_oParentFrame.InsideHeight) + fBottom
+    UpdateCalendar
+End Sub
+
+'--- Public Properties
+Public Property Let InitialDayBackColor(ByVal NewValue As Long)
+    m_lInitialDayBackColor = NewValue
+End Property
+Public Property Get InitialDayBackColor() As Long
+    InitialDayBackColor = m_lInitialDayBackColor
+End Property
+
+Public Property Let BorderColor(ByVal NewValue As Long)
+    m_lBorderColor = NewValue
+End Property
+Public Property Get BorderColor() As Long
+    BorderColor = m_lBorderColor
+End Property
+
+Public Property Let DefaultBackColor(ByVal NewValue As Long)
+    m_lDefaultBackColor = NewValue
+End Property
+Public Property Get DefaultBackColor() As Long
+    DefaultBackColor = m_lDefaultBackColor
+End Property
+
+Public Property Let CurrentDayBackColor(ByVal NewValue As Long)
+    m_lCurrentDayBackColor = NewValue
+End Property
+Public Property Get CurrentDayBackColor() As Long
+    CurrentDayBackColor = m_lCurrentDayBackColor
+End Property
+
+Public Property Let TitleForeColor(ByVal NewValue As Long)
+    m_lTitleForeColor = NewValue
+End Property
+Public Property Get TitleForeColor() As Long
+    TitleForeColor = m_lTitleForeColor
+End Property
+
+Public Property Let MouseDownBackColor(ByVal NewValue As Long)
+    m_lMouseDownBackColor = NewValue
+End Property
+Public Property Get MouseDownBackColor() As Long
+    MouseDownBackColor = m_lMouseDownBackColor
+End Property
+
+Public Property Let MouseDownForeColor(ByVal NewValue As Long)
+    m_lMouseDownForeColor = NewValue
+End Property
+Public Property Get MouseDownForeColor() As Long
+    MouseDownForeColor = m_lMouseDownForeColor
+End Property
+
+'--- Events
+Private Sub Class_Initialize()
+    Me.BorderColor = &H80000001
+    Me.DefaultBackColor = &HFFFFFF    '&H80000005
+    Me.CurrentDayBackColor = &H8000000D
+    Me.TitleForeColor = &H800000
+    Me.MouseDownBackColor = &H800000
+    Me.MouseDownForeColor = &H80000005
+    Me.InitialDayBackColor = &HFF8080
+End Sub
+Private Sub Class_Terminate()
+    m_cControlEvents.RemoveAllHandlers
+End Sub
+Private Sub lblLeft_Click()
+    ShiftMonth -1
+End Sub
+Private Sub lblRight_Click()
+    ShiftMonth 1
+End Sub
+Private Sub m_cControlEvents_LabelDblClick(ByVal Label As MSForms.Label)
+    RaiseEvent DateSelected(DateSerial(m_iCalendarYear, m_iCalendarMonth, CInt(Val(Label.Caption))))
+End Sub
+Private Sub m_cControlEvents_LabelMouseDown(ByVal Label As MSForms.Label, ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+    m_lOldForeColor = Label.ForeColor
+    m_lOldBackColor = Label.BackColor
+    Label.BackColor = MouseDownBackColor
+    Label.ForeColor = MouseDownForeColor
+End Sub
+Private Sub m_cControlEvents_LabelMouseUp(ByVal Label As MSForms.Label, ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+    Label.BackColor = m_lOldBackColor
+    Label.ForeColor = m_lOldForeColor
+End Sub
+
+'---- Private Methods
+Private Sub UpdateCalendar()
+    Dim iFirstDayInMonth As Integer
+    Dim idx As Integer
+    Dim iDaysInMonth As Integer
+    Dim ctl As Control
+    
+    iFirstDayInMonth = Weekday(DateSerial(m_iCalendarYear, m_iCalendarMonth, 1), vbSunday)
+    iDaysInMonth = DaysInMonth(DateSerial(m_iCalendarYear, m_iCalendarMonth, 1))
+    lblMonthYear.Caption = MonthName(m_iCalendarMonth) & ", " & m_iCalendarYear
+    
+    For idx = 1 To 42
+        Set ctl = m_oParentFrame.Controls("lblDay" & idx)
+        ctl.Visible = False
+        ctl.BackColor = DefaultBackColor
+    Next idx
+    
+    For idx = iFirstDayInMonth To iFirstDayInMonth + iDaysInMonth - 1
+        Set ctl = m_oParentFrame.Controls("lblDay" & idx)
+        ctl.Caption = (idx - iFirstDayInMonth) + 1
+        ctl.Visible = True
+        
+        If Me.InitialDate <> 0 Then
+            If DateSerial(m_iCalendarYear, m_iCalendarMonth, (idx - iFirstDayInMonth) + 1) = DateSerial(Year(Me.InitialDate), Month(Me.InitialDate), Day(Me.InitialDate)) Then
+                ctl.BackColor = Me.InitialDayBackColor
+            End If
+        End If
+        If DateSerial(m_iCalendarYear, m_iCalendarMonth, (idx - iFirstDayInMonth) + 1) = DateSerial(Year(Now), Month(Now), Day(Now)) Then
+            ctl.BackColor = CurrentDayBackColor
+        End If
+    Next idx
+End Sub
+Private Function DaysInMonth(Optional dt As Date = 0) As Integer
+    If dt = 0 Then dt = Date
+    DaysInMonth = DateSerial(Year(dt), Month(dt) + 1, 1) - DateSerial(Year(dt), Month(dt), 1)
+End Function
+Private Sub ShiftMonth(ByVal offset As Integer)
+    Dim dt As Date
+    
+    dt = DateSerial(m_iCalendarYear, m_iCalendarMonth + offset, 1)
+    m_iCalendarYear = Year(dt)
+    m_iCalendarDay = Day(dt)
+    m_iCalendarMonth = Month(dt)
+    UpdateCalendar
+End Sub
+
+

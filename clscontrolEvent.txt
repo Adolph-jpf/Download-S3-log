@@ -1,0 +1,79 @@
+'SOURCE: http://shutupdean.com/blog/2014/09/18/vba-calendar-userform-control/
+'From CalendarControl.xlsm
+
+Option Explicit
+
+'Parent member variables
+Public Event LabelClick(ByVal Label As MSForms.Label)
+Public Event LabelDblClick(ByVal Label As MSForms.Label)
+Public Event LabelMouseDown(ByVal Label As MSForms.Label, ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+Public Event LabelMouseUp(ByVal Label As MSForms.Label, ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+
+Public childInstances As New Collection
+
+'Child member variables
+Public WithEvents Label As MSForms.Label
+
+Public parent As clsControlEvents
+Private Sub Class_Initialize()
+'
+End Sub
+Private Sub Class_Terminate()
+    Set parent = Nothing
+    Set Label = Nothing
+    Set childInstances = Nothing
+End Sub
+Private Sub Label_MouseDown(ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+    parent.OnLabelMouseDown Label, Button, Shift, x, Y
+End Sub
+Public Sub OnLabelMouseDown(ByVal Label As Control, ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+    RaiseEvent LabelMouseDown(Label, Button, Shift, x, Y)
+End Sub
+Private Sub Label_MouseUp(ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+    parent.OnLabelMouseUp Label, Button, Shift, x, Y
+End Sub
+Public Sub OnLabelMouseUp(ByVal Label As Control, ByVal Button As Integer, ByVal Shift As Integer, ByVal x As Single, ByVal Y As Single)
+    RaiseEvent LabelMouseUp(Label, Button, Shift, x, Y)
+End Sub
+Private Sub Label_Click()
+    parent.OnLabelClick Label
+End Sub
+Public Sub OnLabelClick(ByVal Label As Control)
+    RaiseEvent LabelClick(Label)
+End Sub
+Private Sub Label_DblClick(ByVal Cancel As MSForms.ReturnBoolean)
+    parent.OnLabelDblClick Label
+End Sub
+Public Sub OnLabelDblClick(ByVal Label As Control)
+    RaiseEvent LabelDblClick(Label)
+End Sub
+Public Sub AddHandler(ByRef ctl As Control)
+    Dim c As clsControlEvents
+    Set c = New clsControlEvents
+    
+    If TypeName(ctl) = "Label" Then
+        Set c.Label = ctl
+    End If
+    
+    Set c.parent = Me
+    childInstances.Add c
+End Sub
+Public Sub RemoveHandler(Optional ByRef ctl As Control)
+    Dim idx As Integer
+    Dim c As clsControlEvents
+    
+    For idx = 1 To childInstances.Count
+        Set c = childInstances(idx)
+        If TypeName(ctl) = "Label" Then
+            If c.Label Is ctl Then
+                childInstances.Remove idx
+                Exit For    '>>>>
+            End If
+        End If
+    Next idx
+End Sub
+Public Sub RemoveAllHandlers()
+    Do Until childInstances.Count = 0
+        childInstances.Remove 1
+    Loop
+End Sub

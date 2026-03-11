@@ -1,0 +1,1256 @@
+Option Explicit
+Private CN As ADODB.Connection
+'Private Const TESTOPSCONNECTIONSTRING = "Provider=SQLOLEDB.1;Server=csj-dp-sql01.ad.shared;Database=testops;User Id=testops_ro; Password=Te5topsr0;"
+'Private Const SPASROCONNECTIONSTRING = "Provider=SQLOLEDB.1;Server=cvpsqlip15.sdcorp.global.sandisk.com;Database=SPAS;User Id=only_read; Password=only_read;"
+Private Const SPASROCONNECTIONSTRING = "Provider=SQLOLEDB.1;Server=cvpsqlip15.sdcorp.global.sandisk.com;Database=SPAS;User Id=spas4csj4oi_r; Password=sPa540psintel;"
+Public Const TBQUERYROWLIMIT = 500
+
+Public Const BYCONFIGPACKAGE = 1
+Public Const BYCONFIGTECH = 2
+Public Const BYCONFIGCELLBIT = 3
+Public Const BYCONFIGDIEQTY = 4
+Public Const BYCONFIGMTECH = 5
+Public Const BYCONFIGDEVICE = 6
+
+
+Private MTSum_Basic As String
+Private STSum_Basic As String
+Private MTSum_TB As String
+Private STSum_TB As String
+Private R_Product As String
+
+Public TESTOPSCONNECTIONSTRING As String
+Public UseProductionDB As Boolean
+
+
+Public Sub SetTestopsConnectionString(Production As Boolean)
+    If Production = True Then
+        TESTOPSCONNECTIONSTRING = "Provider=SQLOLEDB.1;Server=csj-dp-sql01.ad.shared;Database=testops;User Id=testops_ro; Password=Te5topsr0;"
+    Else
+        TESTOPSCONNECTIONSTRING = "Provider=SQLOLEDB.1;Server=csj-dp-sql02.ad.shared;Database=testops_eng;User Id=testops_eng_ro; Password=T3stop53ngr0;"
+    End If
+End Sub
+
+Public Function SetTablesFromFactory() As Boolean
+    Dim dbname As String
+    If UseProductionDB = True Then
+        dbname = " TESTOPS"
+    Else
+        dbname = " TESTOPS_ENG"
+    End If
+    Select Case CurrentSite
+        Case SDSS
+            MTSum_Basic = dbname + ".dbo.MTSUM_BASIC "
+            STSum_Basic = dbname + ".dbo.STSUM_BASIC "
+            MTSum_TB = dbname + ".dbo.MTSUM_TB "
+            STSum_TB = dbname + ".dbo.STSUM_TB "
+            R_Product = dbname + ".dbo.MES_R_PRODUCT "
+            SetTablesFromFactory = True
+
+        Case SDSM
+            MTSum_Basic = dbname + ".dbo.SDSM_MTSUM_BASIC "
+            STSum_Basic = dbname + ".dbo.SDSM_STSUM_BASIC "
+            MTSum_TB = dbname + ".dbo.SDSM_MTSUM_TB "
+            STSum_TB = dbname + ".dbo.SDSM_STSUM_TB "
+            R_Product = dbname + ".dbo.SDSM_R_PRODUCT "
+            SetTablesFromFactory = True
+        Case PTI
+            MTSum_Basic = " "   'this case does not exist.
+            STSum_Basic = dbname + ".dbo.PTI_STSUM_BASIC "
+            MTSum_TB = "  " 'this case does not exist.
+            STSum_TB = dbname + ".dbo.PTI_STSUM_TB "
+            R_Product = dbname + ".dbo.MES_R_PRODUCT "   'this case does not really exist, but we use SDSS first.
+            SetTablesFromFactory = True
+        Case Else
+            MTSum_Basic = ""
+            STSum_Basic = ""
+            MTSum_TB = ""
+            STSum_TB = ""
+            SetTablesFromFactory = False
+            Call PrintOutput("(SetTablesFromFactory) An error occurred while setting the databse.")
+            Call PrintOutput("Please try again later, or contact Ops Intelligence Team.")
+            MsgBox "An error occurred while setting the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SetTablesFromFactory Failed"
+    End Select
+    
+End Function
+
+
+Public Function SQLGetTesterList(Area As TestArea) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    If Area = MemoryTest Then
+        SQL = "SELECT DISTINCT TESTER FROM " & MTSum_Basic & " WHERE DEVICE LIKE '54-%' OR DEVICE LIKE 'A1%' ORDER BY TESTER ASC"
+    ElseIf Area = SystemTest Then
+        SQL = "SELECT DISTINCT TESTER FROM " & STSum_Basic & " WHERE DEVICE LIKE '54-%' OR DEVICE LIKE 'A1%' OR DEVICE LIKE 'SD%' ORDER BY TESTER ASC"
+    End If
+    
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSTester.Columns(1).Clear
+        WSTester.Cells(1, 1) = "Available Testers"
+        WSTester.Cells(2, 1).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLGetTesterList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetWSTesterList Failed")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLGetWSTesterList Failed"
+    SQLGetTesterList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+Public Function SQLGetStepList(Area As TestArea) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    If Area = MemoryTest Then
+        SQL = "SELECT DISTINCT STEPNAME FROM " & MTSum_Basic & " WHERE LEN(STEPNAME) <= 3"
+    ElseIf Area = SystemTest Then
+        SQL = "SELECT DISTINCT STEPNAME FROM " & STSum_Basic & " WHERE LEN(STEPNAME)>1" 'updated in 2017.06.08.1
+    End If
+    
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSStep.Columns(1).Clear
+        WSStep.Cells(1, 1) = "Available Steps"
+        WSStep.Cells(2, 1).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLGetStepList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetStepList Failed")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLGetStepList Failed"
+    SQLGetStepList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+
+Public Function SQLGetLotTypeList(Area As TestArea) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    If Area = MemoryTest Then
+        SQL = "SELECT DISTINCT LEFT(LOTNUMBER,1) as ""LOT TYPE"" FROM" & MTSum_Basic & "WHERE LOTNUMBER <> '' ORDER BY ""LOT TYPE"""
+    ElseIf Area = SystemTest Then
+        SQL = "SELECT DISTINCT LEFT(LOTNUMBER,1) as ""LOT TYPE"" FROM" & STSum_Basic & "WHERE LOTNUMBER <> '' ORDER BY ""LOT TYPE"""
+    End If
+    
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSLotType.Columns(1).Clear
+        WSLotType.Cells(1, 1) = "Available Lot Types"
+        WSLotType.Cells(2, 1).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLGetLotTypeList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetLotTypeListList Failed")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLGetLotTypeListList Failed"
+    SQLGetLotTypeList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+
+
+Public Function SQLGetSUM_Basic(Area As TestArea, ByDevice As Boolean, ByLot As Boolean, ByTester As Boolean) As Boolean  ', ByLotID As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String, SQLSelect As String, SQLWhereDevice As String, SQLWhereAnd As String
+    Dim CurrentRow As Long
+    Dim CurrentDeviceRow As Integer
+    Dim WSOutputRow As Long
+    
+    
+    Call PrintOutput("Querying Primary Test Summary Information")
+    Call PrintOutput("Test Area = " & Area)
+'    CurrentDeviceRow = 2
+    CurrentDeviceRow = 1    'change to new device query method
+    WSOutputRow = 2
+
+    On Error GoTo SQLErrHandler
+    If Area = MemoryTest Then
+        SQLSelect = "SELECT A.[SUMFILE],A.[DEVICE],A.[LOTNUMBER],A.[STEPNAME],A.[TESTROUND],A.[STARTTIME],A.[ENDTIME],A.[LOADTIME] as ""DB UPLOAD TIME""," & vbCrLf & _
+                    "A.[PGM],A.[TESTER],A.[HIFIX],A.[YIELD]," & vbCrLf & _
+                    "A.[TOTAL],A.[BIN1],A.[BIN2] , A.[BIN3], A.[BIN4], A.[BIN5], A.[BIN6], A.[BIN7], A.[BIN8],A.[TOTALTT],A.[TOUCHDOWN]" & vbCrLf & _
+                    "FROM " & MTSum_Basic & " A" & vbCrLf & _
+                    "WHERE "
+        
+    ElseIf Area = SystemTest Then
+'        SQLSelect = "SELECT A.[SUMFILE],A.[DEVICE],A.[LOTNUMBER],A.[STEPNAME],A.[TESTROUND],A.[STARTTIME],A.[ENDTIME],A.[LOADTIME] as ""DB UPLOAD TIME""," & vbCrLf & _
+'                    "A.[PGM], A.[TESTER],A.[HIFIX],A.[YIELD]," & vbCrLf & _
+'                    "A.[TOTAL],A.[BIN1],A.[BIN2] , A.[BIN3], A.[BIN4], A.[BIN5], A.[BIN6], A.[BIN7], A.[BIN8], A.[FW], A.[FWUPGRADE], A.[AVERAGETT], A.[PGMREVISION], A.[REVISION]" & vbCrLf & _
+'                    "FROM " & STSum_Basic & " A" & vbCrLf & _
+'                    "WHERE "
+                    
+        SQLSelect = "SELECT A.[SUMFILE],A.[DEVICE],A.[LOTNUMBER],A.[STEPNAME],A.[TESTROUND],A.[STARTTIME],A.[ENDTIME],A.[LOADTIME] as ""DB UPLOAD TIME""," & vbCrLf & _
+                    "CASE WHEN ISNULL(A.[PGM],'') = '' THEN  A.[PGMREVISION] ELSE  A.[PGM] END AS [PGM]," & vbCrLf & _
+                    "A.[TESTER],A.[HIFIX],A.[YIELD]," & vbCrLf & _
+                    "A.[TOTAL],A.[BIN1],A.[BIN2] , A.[BIN3], A.[BIN4], A.[BIN5], A.[BIN6], A.[BIN7], A.[BIN8], A.[FW], A.[FWUPGRADE], A.[AVERAGETT], A.[REVISION]" & vbCrLf & _
+                    "FROM " & STSum_Basic & " A" & vbCrLf & _
+                    "WHERE "
+    End If
+    
+'---------------------------WHEREAND START--------------------------------------
+    SQLWhereAnd = ""
+    If ByTester = True Then
+    
+        CurrentRow = 2
+        SQLWhereAnd = SQLWhereAnd & " AND TESTER IN (" '& FormMain.InputTesterID & "'" & vbCrLf
+        Do While WSTester.Cells(CurrentRow, 2) <> ""
+            SQLWhereAnd = SQLWhereAnd & "'" & WSTester.Cells(CurrentRow, 2) & "', "
+            CurrentRow = CurrentRow + 1
+        Loop
+        SQLWhereAnd = Left(SQLWhereAnd, Len(SQLWhereAnd) - 2) & ")" & vbCrLf 'remove the last comma, and add the close bracket
+    End If
+    
+    'If steps are available, set steps.
+    If WSStep.Cells(2, 2) <> "" Then
+        CurrentRow = 2
+        SQLWhereAnd = SQLWhereAnd & " AND STEPNAME IN ("
+        Do While WSStep.Cells(CurrentRow, 2) <> ""
+            SQLWhereAnd = SQLWhereAnd & "'" & WSStep.Cells(CurrentRow, 2) & "', "
+            CurrentRow = CurrentRow + 1
+        Loop
+        SQLWhereAnd = Left(SQLWhereAnd, Len(SQLWhereAnd) - 2) & ")" & vbCrLf 'remove the last comma, and add the close bracket
+    End If
+        
+    If ByLot = False Then    'if ByLot then these options can be skipped.
+        'Set the where condition for date range
+        SQLWhereAnd = SQLWhereAnd & " AND [ENDTIME] > '" & FormMain.DTStartDate.Value & " 08:30:00'" & vbCrLf & _
+                    "AND [ENDTIME] <= '" & FormMain.DTEndDate.Value & " 08:30:00'" & vbCrLf
+    End If
+
+
+    'Order by summary file names
+    SQLWhereAnd = SQLWhereAnd & "ORDER BY [SUMFILE] ASC" & vbCrLf
+'---------------------------WHEREAND END--------------------------------------
+
+'---------------------------WHEREDEVICE START--------------------------------------
+RunMoreDevices:
+     SQLWhereDevice = ""
+    If ByDevice = True Then
+        'Set the where condition multiple devices
+
+        SQLWhereDevice = "DEVICE IN ("
+        For CurrentRow = 0 To TBQUERYROWLIMIT - 1
+            If WSPackages.Cells(CurrentDeviceRow + CurrentRow, BYCONFIGDEVICE) = "" Then Exit For
+            SQLWhereDevice = SQLWhereDevice & "'" & WSPackages.Cells(CurrentDeviceRow + CurrentRow, BYCONFIGDEVICE) & "',"
+        Next
+        SQLWhereDevice = Left(SQLWhereDevice, Len(SQLWhereDevice) - 1) & ")" & vbCrLf 'remove last comma, add close bracket
+        CurrentDeviceRow = CurrentDeviceRow + TBQUERYROWLIMIT
+
+        'Device is done. check for lot type selection
+        CurrentRow = 2
+        If WSLotType.Cells(CurrentRow, 2) <> "" Then
+            SQLWhereDevice = SQLWhereDevice & "AND (" & vbCrLf
+            Do While WSLotType.Cells(CurrentRow, 2) <> ""
+                SQLWhereDevice = SQLWhereDevice & "A.[LOTNUMBER] LIKE '" & WSLotType.Cells(CurrentRow, 2) & "%' OR "
+                CurrentRow = CurrentRow + 1
+            Loop
+            SQLWhereDevice = Left(SQLWhereDevice, Len(SQLWhereDevice) - 3) & ")" & vbCrLf 'remove last OR, add close bracket
+        End If
+        
+        
+    Else
+        SQLWhereDevice = "DEVICE LIKE '%' " & vbCrLf
+    End If
+'---------------------------WHEREDEVICE END--------------------------------------
+
+
+'---------------------------WHERELOT START--------------------------------------
+    If ByLot = True Then
+        'sanity check. if bylot = true, then bydevice must be false. Note: lot type is not considered "ByLot" since other criteria needs to be input.
+        If ByDevice = True Then
+            CreateErrorLog ("SQLGetSUM_Basic ByLot and ByDevice are True. Invalid State")
+            GoTo SQLErrHandler
+        End If
+        'Set the where condition multiple devices
+        If SQLWhereDevice <> "" Then
+            SQLWhereDevice = SQLWhereDevice & "AND" & vbCrLf
+        End If
+        If SingleLotID = "" Then   'this is for multiple lot
+            SQLWhereDevice = SQLWhereDevice & "LOTNUMBER IN ("
+            CurrentRow = 2
+            Do While WSCustom.Cells(CurrentRow, CUSTOMLOTIDCOLUMN) <> ""
+                SQLWhereDevice = SQLWhereDevice & "'" & WSCustom.Cells(CurrentRow, CUSTOMLOTIDCOLUMN) & "',"
+                CurrentRow = CurrentRow + 1
+            Loop
+            SQLWhereDevice = Left(SQLWhereDevice, Len(SQLWhereDevice) - 1) & ")" & vbCrLf 'remove last comma, add close bracket
+        Else    'this is for single lot
+            SQLWhereDevice = SQLWhereDevice & "LOTNUMBER = '" & SingleLotID & "'" & vbCrLf
+        End If
+    End If
+
+'---------------------------WHERELOT END--------------------------------------
+
+    
+    'Put everything together before the query
+
+        SQL = SQLSelect & SQLWhereDevice & SQLWhereAnd
+    Debug.Print SQL
+    
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    
+    Set RS = New ADODB.Recordset
+'    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adAsyncExecute
+    
+    Do While RS.State = adStateExecuting  'or 4
+        DoEvents
+        'Options here include a timer to update the form or putting a cancel button on the sheet
+        'so the application does not appear to be frozen.
+    Loop
+    
+    If WSOutputRow = 2 Then
+        Dim Col As Long
+        Col = 1
+        ' Output the column headings in the first row
+        For Each Field In RS.Fields
+            WSOutput.Cells(1, Col) = Field.Name
+            Col = Col + 1
+        Next Field
+    End If
+    
+    WSOutput.Cells(WSOutputRow, 1).CopyFromRecordset RS
+    WSOutputRow = WSOutputRow + RS.RecordCount
+    
+    If WSPackages.Cells(CurrentDeviceRow, BYCONFIGDEVICE) <> "" Then GoTo RunMoreDevices
+    
+    Set RS = Nothing
+    'clear recordset, but connection is still alive.
+    
+    'first, check if still need to continue to next query. If empty then stop.
+    If WSOutput.Cells(2, 1) = "" Then
+        CN.Close    'close the connection
+        Set CN = Nothing
+        
+        Call PrintOutput("(SQLGetSUM_Basic) No results found. Please check your search criteria and try again.")
+        MsgBox "No results found. Please check your search criteria and try again.", vbExclamation, "SQLGetSUM_Basic Zero Output"
+        
+        SQLGetSUM_Basic = False
+        Exit Function
+    End If
+        
+ZeroOutputExit:
+
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    'Sort WSOutput by sumfile for use of other SQL queries
+    '(need to verify if this is really required, but this does not use alot of time)
+    WSOutput.Sort.SortFields.Clear
+    WSOutput.Sort.SortFields.Add Key:=WSOutput.Columns(1) _
+        , SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+    With WSOutput.Sort
+        .SetRange WSOutput.UsedRange
+        .Header = xlYes
+        .MatchCase = False
+        .Orientation = xlTopToBottom
+        .SortMethod = xlPinYin
+        .Apply
+    End With
+    
+    SQLGetSUM_Basic = True
+    Exit Function
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetSUM_Basic Failed")
+    Call PrintOutput("(SQLGetSUM_Basic) An error occurred while querying the database.")
+    Call PrintOutput("Please try again later, or contact Ops Intelligence Team.")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLGetSUM_Basic Failed"
+    SQLGetSUM_Basic = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+
+
+'Temporary function by reading from device column in WSOutput
+Public Function SQLGetProductDetailInfo() As Boolean  ', ByLotID As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String, SQLSelect As String, SQLProductList As String
+    Dim CurrentRow As Long, CurrentDeviceRow As Long, OutputRow As Long
+    
+    On Error GoTo SQLErrHandler
+    
+    Call PrintOutput("Querying Product Detail Information")
+    Call PrintOutput("This may take a minute...")
+
+    SQLSelect = "SELECT B.[PRODUCT],B.[PACKAGETYPE],B.[TECHNOLOGY],B.[CELLBIT],B.[DIEQTY],B.[MTECH],B.[OEMSTYLE],B.[SAMPLESIZE],B.[BD]" & vbCrLf & _
+                "FROM " & R_Product & "  B" & vbCrLf & _
+                "WHERE B.[PRODUCT] IN ("
+
+    'Set the where condition multiple devices
+    CurrentDeviceRow = 2
+    OutputRow = 2
+    CurrentRow = 2
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Dim DeviceString As String
+    DeviceString = ""
+    Do While WSOutput.Cells(CurrentRow, 2) <> ""
+        If InStr(1, DeviceString, WSOutput.Cells(CurrentRow, 2)) = 0 Then _
+            DeviceString = DeviceString & "'" & WSOutput.Cells(CurrentRow, 2) & "',"
+        'End If
+        CurrentRow = CurrentRow + 1
+    Loop
+    SQLProductList = DeviceString
+
+    SQLProductList = Left(SQLProductList, Len(SQLProductList) - 1) & ")" & vbCrLf 'remove the last comma, and add the close bracket
+
+    
+    SQL = SQLSelect & SQLProductList
+
+    'Debug.Print SQL
+    
+    Set RS = New ADODB.Recordset
+'    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adAsyncExecute
+    
+    Do While RS.State = adStateExecuting  'or 4
+        DoEvents
+        'Options here include a timer to update the form or putting a cancel button on the sheet
+        'so the application does not appear to be frozen.
+    Loop
+
+        Dim Col As Integer
+        
+        Col = 1
+        ' Output the column headings in the first row
+        For Each Field In RS.Fields
+            WSDetailedProduct.Cells(1, Col) = Field.Name
+            Col = Col + 1
+        Next Field
+    
+    WSDetailedProduct.Cells(OutputRow, 1).CopyFromRecordset RS
+    
+    Set RS = Nothing
+    
+ZeroOutputExit:
+
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+'    Call PrintOutput("Product Detail info query end...")
+    
+    SQLGetProductDetailInfo = True
+    Exit Function
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetProductDetailInfo  Failed")
+    Call PrintOutput("(SQLGetProductDetailInfo ) An error occurred while querying the database.")
+    Call PrintOutput("Please try again later, or contact Ops Intelligence Team.")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLGetProductDetailInfo  Failed"
+    SQLGetProductDetailInfo = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+Public Function SQLGetSUM_TB(Area As TestArea, Optional CustomTBList As Boolean) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    Dim Col As Long
+    
+'    On Error GoTo SQLErrHandler
+    Call PrintOutput("Preparing Test Detailed Information")
+    Call PrintOutput("Test Area = " & Area)
+    Call PrintOutput("This may take a minute...")
+    
+    DoEvents
+
+
+    'determine the last non-empty column number
+    TBStartColumn = WSOutput.Cells(1, WSOutput.Cells.Columns.Count).End(xlToLeft).Column + 1
+    
+    If CustomTBList = False Then
+    
+        'search for list of TB information first
+        If CurrentArea = MemoryTest Then
+            SQL = "SELECT DISTINCT [TB] FROM " & MTSum_TB & vbCrLf & "WHERE "
+        Else
+            'SQL = "SELECT DISTINCT [ITEM] FROM " & STSum_TB & vbCrLf & "WHERE "
+            SQL = "SELECT DISTINCT [ITEM], CASE WHEN SUBSTRING(ITEM,1,2) IN ('0x', 'T-') THEN RIGHT([ITEM], LEN([ITEM])-2) " & vbCrLf & _
+                                        "WHEN ITEM IN ('CNE FW', 'MTST FW') THEN 'CNE/MTST FW'" & vbCrLf & _
+                                        "ELSE ITEM END MERGE_ITEM FROM " & STSum_TB & vbCrLf & "WHERE [ITEM] NOT LIKE 'CAT%' AND "      'remove item like 'CAT%' 20191029
+        End If
+        'add list of sumfile names'
+        Dim CurrentRow As Long
+        CurrentRow = 2
+        SQL = SQL & "[SUMFILE] IN ("
+        Do While WSOutput.Cells(CurrentRow, 1) <> ""
+            SQL = SQL & vbCrLf & "'" & WSOutput.Cells(CurrentRow, 1) & "', "
+            CurrentRow = CurrentRow + 1
+        Loop
+        SQL = Left(SQL, Len(SQL) - 2) & ")" & vbCrLf 'remove the last comma, and add the close bracket
+    
+        If CurrentArea = SystemTest Then        ' per request by ST merger some item
+            
+            SQL = "SELECT DISTINCT ITEM FROM ( " & vbCrLf & _
+                 "SELECT R1.MERGE_ITEM, ITEM = " & vbCrLf & _
+                 "STUFF((SELECT ',' + R2.ITEM FROM ( " & SQL & ") R2 WHERE R2.MERGE_ITEM = R1.MERGE_ITEM FOR XML PATH('')) , 1 , 1 , '') " & vbCrLf & _
+                 "FROM (" & SQL & ") R1 GROUP BY R1.MERGE_ITEM)a " & vbCrLf
+            
+        End If
+        
+        If CurrentArea = MemoryTest Then
+            SQL = SQL & vbCrLf & "ORDER BY [TB]" & vbCrLf
+        Else
+            SQL = SQL & vbCrLf & "ORDER BY [ITEM]" & vbCrLf
+        End If
+        
+        Debug.Print SQL
+        
+        ''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''
+        
+        Set CN = New ADODB.Connection
+        With CN
+                    .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                    .Open                ' Open connection
+        End With
+        
+        Set RS = New ADODB.Recordset
+    '    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+        RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adAsyncExecute
+        
+        Do While RS.State = adStateExecuting  'or 4
+            DoEvents
+            'Options here include a timer to update the form or putting a cancel button on the sheet
+            'so the application does not appear to be frozen.
+        Loop
+        
+        Col = 0
+        ' Output the column headings in the first row
+        'put list of TB names (rows) into new columns
+        Do Until RS.EOF
+            WSOutput.Cells(1, TBStartColumn + Col) = RS.Fields.Item(0).Value
+            Col = Col + 1
+            RS.MoveNext
+        Loop
+        
+        Set RS = Nothing
+        CN.Close
+        Set CN = Nothing
+    
+    Else    'this query is using a custom TB list. Skip the query above, and put the list in WSOutput.
+        Col = 0
+        CurrentRow = 2  'current row for custom TB list
+        Do While WSCustom.Cells(CurrentRow, CUSTOMTBCOLUMN) <> ""
+            WSOutput.Cells(1, TBStartColumn + Col) = WSCustom.Cells(CurrentRow, CUSTOMTBCOLUMN)
+            Col = Col + 1
+            CurrentRow = CurrentRow + 1
+        Loop
+    
+    End If
+    
+    If Col = 0 Then 'there is no TB information available.
+        MsgBox "There is no TB information available for this query. If this should not be the case, please check summary files to confirm TB info exists. " & vbCrLf & _
+                    "If this is incorrect, please contact Ops Intelligence Team.", vbExclamation, "No TB Info Found"
+        SQLGetSUM_TB = True
+        Exit Function
+    End If
+    
+
+    '========================================================================================
+    'TB list determined, now pull the tb values
+    'query by number of summary rows at a time
+    Call PrintOutput("Querying Test Detailed Information")
+    Call PrintOutput("Test Area = " & Area)
+    Call PrintOutput("This may take a minute...")
+    
+    DoEvents
+    
+    Dim SQL1stTable As String
+    Dim SQL2ndTable As String
+
+    SQL = ""
+    SQL1stTable = ""
+    SQL2ndTable = ""
+'    SQL = "SELECT A.[SUMFILE], "
+    SQL1stTable = "SELECT "
+    SQL2ndTable = "SELECT [SUMFILE], "
+    
+    
+    'populate TB information or other detailed information
+    If Area = MemoryTest Then
+        For Col = TBStartColumn To WSOutput.Cells(1, WSOutput.Cells.Columns.Count).End(xlToLeft).Column
+            SQL1stTable = SQL1stTable & "B.""" & WSOutput.Cells(1, Col) & """, "
+            SQL2ndTable = SQL2ndTable & vbCrLf & "MAX(CASE [TB] when '" & WSOutput.Cells(1, Col) & "' then [COUNT] else 0 end) """ & WSOutput.Cells(1, Col) & """, "
+        Next
+    Else    'system test
+        For Col = TBStartColumn To WSOutput.Cells(1, WSOutput.Cells.Columns.Count).End(xlToLeft).Column
+            SQL1stTable = SQL1stTable & "B.""" & WSOutput.Cells(1, Col) & """, "
+            If Left(WSOutput.Cells(1, Col), 2) = "0x" Or Left(WSOutput.Cells(1, Col), 2) = "T-" Then
+                SQL2ndTable = SQL2ndTable & vbCrLf & "SUM(CASE when [ITEM]  in ('" & Replace(WSOutput.Cells(1, Col), ",", "','") & "') then [VALUE] else 0 end) """ & WSOutput.Cells(1, Col) & """, "
+            ElseIf Left(WSOutput.Cells(1, Col), 6) = "CNE FW" Or Left(WSOutput.Cells(1, Col), 7) = "MTST FW" Then
+                SQL2ndTable = SQL2ndTable & vbCrLf & "MAX(CASE when [ITEM]  in ('" & Replace(WSOutput.Cells(1, Col), ",", "','") & "') then [VALUE] else null end) """ & WSOutput.Cells(1, Col) & """, "
+            Else
+                SQL2ndTable = SQL2ndTable & vbCrLf & "MAX(CASE [ITEM] when '" & WSOutput.Cells(1, Col) & "' then [VALUE] else NULL end) """ & WSOutput.Cells(1, Col) & """, "
+            End If
+        Next
+    End If
+
+    SQL1stTable = Left(SQL1stTable, Len(SQL1stTable) - 2) & vbCrLf  'remove the last comma
+    SQL2ndTable = Left(SQL2ndTable, Len(SQL2ndTable) - 2) & vbCrLf  'remove the last comma
+        
+    If Area = MemoryTest Then
+        SQL1stTable = SQL1stTable & "FROM " & MTSum_Basic & " A" & vbCrLf & "LEFT JOIN" & vbCrLf & "(" & vbCrLf
+        SQL2ndTable = SQL2ndTable & "FROM " & MTSum_TB & vbCrLf & "WHERE "
+    Else
+        SQL1stTable = SQL1stTable & "FROM " & STSum_Basic & " A" & vbCrLf & "LEFT JOIN" & vbCrLf & "(" & vbCrLf
+        SQL2ndTable = SQL2ndTable & "FROM " & STSum_TB & vbCrLf & "WHERE "
+    End If
+    SQL1stTable = SQL1stTable & SQL2ndTable 'comebine the two SQLs together
+    SQL2ndTable = ""
+    SQL1stTable = SQL1stTable & "[SUMFILE] in ("
+        
+        
+    'TBQUERYROWLIMIT
+
+    Dim SumFileList As String
+    Dim currentsummarytbrow As Integer
+    Dim SummaryLoopCount As Integer
+    Dim waitTill As Variant
+    CurrentRow = 2
+    SummaryLoopCount = 0
+    
+    
+    Do While WSOutput.Cells(CurrentRow, 1) <> ""
+        SumFileList = ""
+        For currentsummarytbrow = 0 To TBQUERYROWLIMIT - 1
+            If WSOutput.Cells(CurrentRow + currentsummarytbrow, 1) = "" Then Exit For
+            SumFileList = SumFileList & vbCrLf & "'" & WSOutput.Cells(CurrentRow + currentsummarytbrow, 1) & "', "
+        Next
+        
+        SumFileList = Left(SumFileList, Len(SumFileList) - 2) & ")" & vbCrLf 'remove the last comma, and add the close bracket
+        
+        SQL = SQL1stTable & SumFileList 'append the list
+        
+        SQL = SQL & "GROUP BY [SUMFILE]" & vbCrLf & ") B"
+        SQL = SQL & vbCrLf & "ON" & vbCrLf & "A.[SUMFILE] = B.[SUMFILE]" & vbCrLf & "WHERE" & vbCrLf
+        SQL = SQL & "A.[SUMFILE] IN (" & SumFileList
+            
+        'Order by summary file names
+        SQL = SQL & "ORDER BY A.[SUMFILE] ASC" & vbCrLf
+    
+                
+        Debug.Print SQL            'use this to check this SQL manually during debug.
+    
+    
+        Set CN = New ADODB.Connection
+        With CN
+                    .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                    .Open                ' Open connection
+        End With
+        
+        Set RS = New ADODB.Recordset
+'        RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+        RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adAsyncExecute
+        
+        Do While RS.State = adStateExecuting  'or 4
+            DoEvents
+            'Options here include a timer to update the form or putting a cancel button on the sheet
+            'so the application does not appear to be frozen.
+        Loop
+            
+        'copy all TB information to the output worksheet
+        WSOutput.Cells(CurrentRow, TBStartColumn).CopyFromRecordset RS
+    
+        Set CN = Nothing
+        
+        CurrentRow = CurrentRow + TBQUERYROWLIMIT
+'        Call PrintOutput("Summary TB ongoing...")
+'        waitTill = Now() + TimeValue("00:00:01")
+'
+'        While Now() < waitTill
+'            DoEvents
+'        Wend
+    Loop
+    Set RS = Nothing
+    Set CN = Nothing
+    SQLGetSUM_TB = True
+    Exit Function
+'SQLErrHandler:
+'    Call CreateErrorLog("SQLGetSUM_TB Failed")
+'    Call PrintOutput("(SQLGetSUM_TB) An error occurred while querying the database.")
+'    Call PrintOutput("Please try again later, or contact Ops Intelligence Team.")
+'    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+'                    , vbCritical, "SQLGetSUM_TB Failed"
+'    SQLGetSUM_TB = False
+'    Set RS = Nothing
+'    Set CN = Nothing
+
+End Function
+
+Public Function SQLGetPackageList(Area As TestArea) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+        
+'    SQL = "SELECT DISTINCT PACKAGETYPE FROM " & R_Product & " ORDER BY PACKAGETYPE ASC"
+    
+  SQL = "SELECT DISTINCT LEFT([PACKAGETYPE],LEN([PACKAGETYPE]) - CHARINDEX ( ' ',REVERSE([PACKAGETYPE])) ) as PKGTYPES FROM " & R_Product & "ORDER BY PKGTYPES ASC"
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the column headings in the first row
+'        For Each Field In RS.Fields
+'            WSOutput.Cells(1, Col) = Field.Name
+'            Col = Col + 1
+'        Next Field
+        ' Output the results in the rest of the worksheet
+        WSPackages.Columns(1).Clear
+        WSPackages.Cells(1, 1) = "Available Packages"
+        WSPackages.Cells(2, 1).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLGetPackageList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetPackageList Failed")
+    Call PrintOutput("(SQLGetPackageList) An error occurred while querying the database.")
+    Call PrintOutput("Please try again later, or contact Ops Intelligence Team.")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLGetPackageList Failed"
+    SQLGetPackageList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+
+Public Function SQLGetStartEndDates(RefDate As Date, RefPeriod As String, Optional ByWeekly As Boolean = False, Optional ByMonthly As Boolean = False, Optional ByQuarterly As Boolean = False) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    
+    If Not ((ByWeekly = True And ByMonthly = False And ByQuarterly = False) _
+        Or (ByWeekly = False And ByMonthly = True And ByQuarterly = False) _
+        Or (ByWeekly = False And ByMonthly = False And ByQuarterly = True)) Then
+        PrintOutput ("SQLGetStartEndDates: Bad Function Query")
+        GoTo SQLErrHandler
+    End If
+    
+    
+    SQL = "SELECT MIN(start_time) AS StartTime, MAX(end_time) AS EndTime" & vbCrLf & _
+                "FROM v_WorkWeek" & vbCrLf & _
+                "WHERE work_year = " & Year(RefDate) & vbCrLf & _
+                "AND "
+    
+    If ByWeekly = True Then
+        SQL = SQL & "work_week = '" & RefPeriod & "'"
+    ElseIf ByMonthly = True Then
+        SQL = SQL & "work_month = '" & RefPeriod & "'"
+    ElseIf ByQuarterly = True Then
+        Select Case RefPeriod
+            Case 1
+                SQL = SQL & "work_month IN (1,2,3) AND (flag = 1)"
+            
+            Case 2
+                SQL = SQL & "work_month IN (4,5,6) AND (flag = 1)"
+            
+            Case 3
+                SQL = SQL & "work_month IN (7,8,9) AND (flag = 1)"
+            
+            Case 4
+                SQL = SQL & "work_month IN (10,11,12) AND (flag = 1)"
+            
+            Case Else
+                PrintOutput ("SQLGetStartEndDates: Bad RefPeriod in Quarterly")
+                GoTo SQLErrHandler
+        End Select
+    End If
+    
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = SPASROCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    If RS.State Then
+
+        FormMain.DTStartDate = Format(RS.Fields.Item(0).Value, "mm/dd/yyyy")
+        FormMain.DTEndDate = Format(CDate(RS.Fields.Item(1).Value) - 1, "mm/dd/yyyy")
+        
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLGetStartEndDates = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetStartEndDates Failed")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLGetStartEndDates Failed"
+    SQLGetStartEndDates = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+Public Function SQLGetWWRange(StartDate As String, EndDate As String) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+'    On Error GoTo SQLErrHandler
+    WSWorkWeek.UsedRange.Clear
+    
+    SQL = "SELECT [start_time],[end_time],[work_year],[work_week]" & vbCrLf & _
+                "FROM [SPAS].[dbo].[v_WorkWeek]" & vbCrLf & _
+                "WHERE [end_time] >= '" & StartDate & "'" & vbCrLf & _
+                "AND [start_time] <= '" & EndDate & "'" & vbCrLf
+        
+    Debug.Print SQL
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = SPASROCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    If RS.State Then
+        WSWorkWeek.Cells(1, 1).CopyFromRecordset RS
+        
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLGetWWRange = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLGetWWRange(" & StartDate & "," & EndDate & ") Failed")
+    SQLGetWWRange = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+
+
+Public Function SQLByConfig_GetPackageList() As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    
+    SQL = "SELECT DISTINCT LEFT([PACKAGETYPE],LEN([PACKAGETYPE]) - CHARINDEX ( ' ',REVERSE([PACKAGETYPE])) ) as PKGTYPES" & vbCrLf & _
+                "FROM " & R_Product & vbCrLf & _
+                "WHERE [PACKAGETYPE] IS NOT NULL" & vbCrLf & _
+                "ORDER BY PKGTYPES ASC" & vbCrLf
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSPackages.Columns(BYCONFIGPACKAGE).Clear
+        WSPackages.Cells(1, BYCONFIGPACKAGE) = "Available Packages"
+        WSPackages.Cells(2, BYCONFIGPACKAGE).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLByConfig_GetPackageList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLByConfig_GetPackageList")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLByConfig_GetPackageList Failed"
+    SQLByConfig_GetPackageList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+Public Function SQLByConfig_GetTechList(WhereCondition As String) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    
+    SQL = "SELECT DISTINCT [TECHNOLOGY]" & vbCrLf & _
+                "FROM " & R_Product & vbCrLf
+    If WhereCondition <> "" Then
+        SQL = SQL & "WHERE " & vbCrLf & WhereCondition & vbCrLf & _
+                            "AND [MTECH] IS NOT NULL" & vbCrLf
+    Else
+        SQL = SQL & "WHERE [MTECH] IS NOT NULL" & vbCrLf
+    End If
+    SQL = SQL & "ORDER BY [TECHNOLOGY] ASC" & vbCrLf
+
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSPackages.Columns(BYCONFIGTECH).Clear
+        WSPackages.Cells(1, BYCONFIGTECH) = "Available Technology"
+        WSPackages.Cells(2, BYCONFIGTECH).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLByConfig_GetTechList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLByConfig_GetTechList")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLByConfig_GetTechList Failed"
+    SQLByConfig_GetTechList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+Public Function SQLByConfig_GetCellBitList(WhereCondition As String) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    
+    SQL = "SELECT DISTINCT [CELLBIT]" & vbCrLf & _
+                "FROM " & R_Product & vbCrLf
+
+    If WhereCondition <> "" Then
+        SQL = SQL & "WHERE " & vbCrLf & WhereCondition & vbCrLf
+        SQL = SQL & "AND [CELLBIT] <> '' AND [CELLBIT] IS NOT NULL" & vbCrLf
+        'have to special null entries for cellbit.
+    Else
+        SQL = SQL & "WHERE " & vbCrLf
+        SQL = SQL & "[CELLBIT] <> '' AND [CELLBIT] IS NOT NULL" & vbCrLf
+    End If
+        SQL = SQL & "ORDER BY [CELLBIT] ASC" & vbCrLf
+        
+
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSPackages.Columns(BYCONFIGCELLBIT).Clear
+        WSPackages.Cells(1, BYCONFIGCELLBIT) = "Available CellBit"
+        WSPackages.Cells(2, BYCONFIGCELLBIT).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLByConfig_GetCellBitList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLByConfig_GetCellBitList")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLByConfig_GetCellBitList Failed"
+    SQLByConfig_GetCellBitList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+Public Function SQLByConfig_GetDieQtyList(WhereCondition As String) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    
+    SQL = "SELECT DISTINCT CAST([DIEQTY] AS SMALLINT) AS [DIECOUNT]" & vbCrLf & _
+                "FROM " & R_Product & vbCrLf
+
+    If WhereCondition <> "" Then
+        SQL = SQL & "WHERE " & vbCrLf & WhereCondition & vbCrLf
+        SQL = SQL & "AND [DIEQTY] <> '' AND [DIEQTY] IS NOT NULL" & vbCrLf
+    Else
+        SQL = SQL & "WHERE " & vbCrLf
+        SQL = SQL & "[DIEQTY] <> '' AND [DIEQTY] IS NOT NULL" & vbCrLf
+    End If
+        SQL = SQL & "ORDER BY [DIECOUNT] ASC" & vbCrLf
+
+
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSPackages.Columns(BYCONFIGDIEQTY).Clear
+        WSPackages.Columns(BYCONFIGDIEQTY).NumberFormat = "General"
+        WSPackages.Cells(1, BYCONFIGDIEQTY) = "Available CellBit"
+        WSPackages.Cells(2, BYCONFIGDIEQTY).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLByConfig_GetDieQtyList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLByConfig_GetDieQtyList")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLByConfig_GetDieQtyList Failed"
+    SQLByConfig_GetDieQtyList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+Public Function SQLByConfig_GetMtechList(WhereCondition As String) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    
+    SQL = "SELECT DISTINCT [MTECH] " & vbCrLf & _
+                "FROM " & R_Product & vbCrLf
+
+    If WhereCondition <> "" Then
+        SQL = SQL & "WHERE " & vbCrLf & WhereCondition & vbCrLf
+        SQL = SQL & "AND [MTECH] <> '' AND [MTECH] IS NOT NULL" & vbCrLf
+    Else
+        SQL = SQL & "WHERE " & vbCrLf
+        SQL = SQL & "[MTECH] <> '' AND [MTECH] IS NOT NULL" & vbCrLf
+    End If
+        SQL = SQL & "ORDER BY [MTECH] ASC" & vbCrLf
+
+
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSPackages.Columns(BYCONFIGMTECH).Clear
+        WSPackages.Cells(1, BYCONFIGMTECH) = "Available MTECH"
+        WSPackages.Cells(2, BYCONFIGMTECH).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLByConfig_GetMtechList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLByConfig_GetMtechList")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLByConfig_GetMtechList Failed"
+    SQLByConfig_GetMtechList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+
+'This SQL compares the list of devices gathered from R_Product and compare it with the respective MT/ST, SDSS/SDSM Basic tables to see
+'if the part number has existing data. If data exists then show it as an option in the list.
+Public Function SQLByConfig_GetDeviceList(WhereCondition As String) As Boolean
+    Dim RS As ADODB.Recordset
+    Dim Field As ADODB.Field
+    Dim SQL As String
+    On Error GoTo SQLErrHandler
+    
+    SQL = "SELECT DISTINCT R.[PRODUCT] " & vbCrLf & _
+                "FROM " & R_Product & " R " & vbCrLf
+
+    If WhereCondition <> "" Then
+        SQL = SQL & "WHERE " & vbCrLf & WhereCondition & vbCrLf
+        SQL = SQL & "AND R.[PRODUCT] <> ''" & vbCrLf
+    Else
+        SQL = SQL & "WHERE " & vbCrLf
+        SQL = SQL & "R.[PRODUCT] <> ''" & vbCrLf
+    End If
+    If CurrentArea = MemoryTest Then
+        SQL = SQL & "AND EXISTS (SELECT 1 FROM " & MTSum_Basic & " A WHERE A.DEVICE = R.PRODUCT)" & vbCrLf
+    Else
+        SQL = SQL & "AND EXISTS (SELECT 1 FROM " & STSum_Basic & " A WHERE A.DEVICE = R.PRODUCT)" & vbCrLf
+    End If
+        
+    SQL = SQL & "ORDER BY [PRODUCT] ASC" & vbCrLf
+    
+    'because PTI has no R_Product, above line is not valid. create new line just for PTI.
+    If CurrentSite = PTI Then
+        SQL = "SELECT DISTINCT DEVICE FROM " & STSum_Basic & " ORDER BY DEVICE ASC" & vbCrLf
+    End If
+
+
+    Set CN = New ADODB.Connection
+    With CN
+                .ConnectionString = TESTOPSCONNECTIONSTRING                ' Create connecting string
+                .Open                ' Open connection
+    End With
+    
+    Set RS = New ADODB.Recordset
+    RS.Open SQL, CN, adOpenStatic, adLockReadOnly, adCmdText
+    Dim Col As Long
+    If RS.State Then
+        Col = 1
+        ' Output the results in the rest of the worksheet
+        WSPackages.Columns(BYCONFIGDEVICE).Clear
+        WSPackages.Cells(1, BYCONFIGDEVICE) = "Available Device"
+        WSPackages.Cells(2, BYCONFIGDEVICE).CopyFromRecordset RS
+        Set RS = Nothing
+    End If
+    
+    CN.Close    'close the connection
+    Set CN = Nothing
+    
+    SQLByConfig_GetDeviceList = True
+    Exit Function
+
+SQLErrHandler:
+    Call CreateErrorLog("SQLByConfig_GetDeviceList")
+    MsgBox "An error occurred while querying the database. " & vbCrLf & "Please try again later, or contact Ops Intelligence Team." _
+                    , vbCritical, "SQLByConfig_GetDeviceList Failed"
+    SQLByConfig_GetDeviceList = False
+    Set RS = Nothing
+    Set CN = Nothing
+
+End Function
+

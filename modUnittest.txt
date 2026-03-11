@@ -1,0 +1,175 @@
+'SOURCE: http://shutupdean.com/blog/2014/09/18/vba-calendar-userform-control/
+'From CalendarControl.xlsm
+
+Option Explicit
+Public Sub UnitTest1()
+    Dim frm As frmTest
+    
+    Set frm = New frmTest
+    frm.Caption = "UnitTest1 Calendar Control"
+    frm.InitCalendar
+    
+    frm.Show vbModal
+    
+    If Not IsEmpty(frm.DateSelected) Then
+        StatusBar = "User selected : " & frm.DateSelected
+        Debug.Print "User selected : " & frm.DateSelected
+    Else
+        StatusBar = "No Date Selected"
+        Debug.Print "No Date Selected"
+    End If
+    
+    If Not frm Is Nothing Then
+        Unload frm
+        Set frm = Nothing
+    End If
+End Sub
+Public Sub UnitTest2()
+    Dim frm As frmTest
+    
+    Set frm = New frmTest
+    frm.Caption = "UnitTest2 Calendar Control"
+    frm.InitCalendar DateAdd("m", 1, Now)
+    
+    frm.Show vbModal
+    
+    If Not IsEmpty(frm.DateSelected) Then
+        StatusBar = "User selected : " & frm.DateSelected
+        Debug.Print "User selected : " & frm.DateSelected
+    Else
+        StatusBar = "No Date Selected"
+        Debug.Print "No Date Selected"
+    End If
+    
+    If Not frm Is Nothing Then
+        Unload frm
+        Set frm = Nothing
+    End If
+End Sub
+Public Sub UnitTest3()
+    Dim dt As Variant
+    
+    dt = ShowCalendar("UnitTest3", DateAdd("d", 5, Now))
+    If Not IsEmpty(dt) Then
+        StatusBar = "User selected : " & dt
+        Debug.Print "User selected : " & dt
+    Else
+        StatusBar = "No Date Selected"
+        Debug.Print "No Date Selected"
+    End If
+End Sub
+Public Function ShowCalendar(Optional ByVal title As String = vbNullString, _
+                             Optional ByVal InitialDate As Date = 0) As Variant
+    
+    Dim frm As frmTest
+    Set frm = New frmTest
+    
+    frm.Caption = title
+    frm.InitCalendar InitialDate
+    
+    frm.Show vbModal
+    ShowCalendar = frm.DateSelected
+    
+    If Not frm Is Nothing Then
+        Unload frm
+        Set frm = Nothing
+    End If
+End Function
+Public Property Get StatusBar() As Variant
+    StatusBar = Application.StatusBar
+End Property
+Public Property Let StatusBar(ByVal NewValue As Variant)
+    If TypeName(NewValue) = "Boolean" And NewValue = False Then
+        Application.StatusBar = False
+    Else
+        Application.StatusBar = Now & " " & NewValue
+    End If
+    DoEvents
+End Property
+Public Function IsDateFormat(ByVal Format As String) As Boolean
+    On Error GoTo exit_here
+    
+    If InStr(1, Format, "y", vbTextCompare) > 0 Or InStr(1, Format, "m", vbTextCompare) > 0 Or InStr(1, Format, "d", vbTextCompare) > 0 Then
+        IsDateFormat = True
+    End If
+exit_here:
+        
+End Function
+
+'Adapted by Richard from IsDateFormat
+Public Function IsDateNumberFormat(ByVal NumberValue As String) As Boolean
+    On Error GoTo exit_here
+    
+    If InStr(1, NumberValue, "/", vbTextCompare) > 0 Then IsDateNumberFormat = True
+    
+exit_here:
+        
+End Function
+
+
+Public Sub test()
+
+    Dim a As Double
+    Dim b As Date
+    Dim c As Variant
+    
+    b = Now()
+    
+    a = Application.WorksheetFunction.IfError(Application.WorksheetFunction.Find("CNE-FW", "CNE-FW"), 0)
+    Debug.Print a
+    
+    Debug.Print Application.WorksheetFunction.Ceiling(Month(b) / 3, 1)
+    
+    Dim CurrentRow As Long
+    Dim StartColumn As Long
+    Dim EndTimeColumn As Long
+    Dim WWRow As Long
+    Dim Year As String
+    
+    Call PrintOutput("Populate Work Weeks, Quarter, Month...")
+    'determine the last non-empty column number
+'    StartColumn = WSOutput.Cells(1, WSOutput.Cells.Columns.Count).End(xlToLeft).Column
+    On Error GoTo ErrHandler
+    EndTimeColumn = Application.WorksheetFunction.Match("ENDTIME", WSOutput.Rows(1), 0)
+    
+    Debug.Print EndTimeColumn
+    StartColumn = EndTimeColumn
+    If SQLGetWWRange(Format(Application.WorksheetFunction.Small(WSOutput.Columns(EndTimeColumn), 1), "mm/dd/yyyy hh:nn:ss AM/PM"), _
+                                                Format(Application.WorksheetFunction.Large(WSOutput.Columns(EndTimeColumn), 1), "mm/dd/yyyy hh:nn:ss AM/PM")) = False Then Exit Sub
+    WSOutput.Columns(StartColumn + 1).Insert    'week
+    WSOutput.Columns(StartColumn + 1).Insert    'quarter
+    WSOutput.Columns(StartColumn + 1).Insert    'month
+    WSOutput.Cells(1, StartColumn + 1) = "WW"
+    WSOutput.Cells(1, StartColumn + 2) = "Quarter"
+    WSOutput.Cells(1, StartColumn + 3) = "Month"
+    WSOutput.Columns(StartColumn + 1).NumberFormat = "General"
+    WSOutput.Columns(StartColumn + 2).NumberFormat = "General"
+    WSOutput.Columns(StartColumn + 3).NumberFormat = "General"
+    
+    CurrentRow = 2
+    Do While WSOutput.Cells(CurrentRow, 1) <> ""
+        WWRow = 1
+        Do While WSWorkWeek.Cells(WWRow, 1) <> ""
+            If WSOutput.Cells(CurrentRow, EndTimeColumn) >= WSWorkWeek.Cells(WWRow, 1) And _
+                        WSOutput.Cells(CurrentRow, EndTimeColumn) <= WSWorkWeek.Cells(WWRow, 2) Then
+                WSOutput.Cells(CurrentRow, StartColumn + 1) = WSWorkWeek.Cells(WWRow, 3) & "W" & Right("0" & WSWorkWeek.Cells(WWRow, 4), 2)
+                Exit Do
+            End If
+            WWRow = WWRow + 1
+        Loop
+        If WSOutput.Cells(CurrentRow, StartColumn + 1) = "" Then WSOutput.Cells(CurrentRow, StartColumn + 1) = "??"
+            
+        Year = Format(WSOutput.Cells(CurrentRow, StartColumn), "yyyy")  'year
+        WSOutput.Cells(CurrentRow, StartColumn + 2) = Year & "Q" & Application.WorksheetFunction.Ceiling(WSOutput.Cells(CurrentRow, StartColumn) / 3, 1)
+        WSOutput.Cells(CurrentRow, StartColumn + 3) = Year & "M" & Format(WSOutput.Cells(CurrentRow, StartColumn), "m")
+        
+        CurrentRow = CurrentRow + 1
+    Loop
+
+'ENDTIME
+    'PopulateWW = True
+ErrHandler:
+        Call PrintOutput("Error occured in Work Weeks population. No work week column will be added.")
+    
+      
+End Sub
