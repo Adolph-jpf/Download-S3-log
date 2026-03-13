@@ -128,3 +128,25 @@ Usage notes:
 <!-- SKILLS_TABLE_END -->
 
 </skills_system>
+
+## Cursor Cloud specific instructions
+
+### Project overview
+
+DLlog is a Python 3.11 tkinter desktop app for semiconductor engineering data (S3 log download + yield query). See `README.md` and `RESTART_GUIDE.md` for run commands and env vars.
+
+### Services
+
+| Service | Entry point | Notes |
+|---|---|---|
+| Item A: Download + Contact | `uv run python items/download_contact/main.py` | Tkinter GUI; requires `DISPLAY`; S3 features need `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
+| Item B: Yield Query | `uv run python items/yield_query/main.py` | Tkinter GUI; requires corporate SQL Server + ODBC driver; **will not run in cloud VM** |
+| Contact CLI | `uv run python contact_parser_core.py --input-dir <dir> --output-dir <dir>` | No GUI; works standalone |
+
+### Non-obvious caveats
+
+- **`openpyxl` is missing from `pyproject.toml`** but is listed in `requirements.txt` and required at runtime by `contact_parser_core.py` (pandas Excel export). After `uv sync`, run `uv pip install openpyxl` to fill the gap.
+- **Item B (Yield Query) requires internal WDC corporate SQL Server** (`csj-dp-sql01.ad.shared` etc.) and will fail with `ConnectionError` in any non-corporate environment. This is expected.
+- **Tkinter GUI** requires a `DISPLAY` environment variable (`:1` is set by default in the cloud VM via Xvfb).
+- **Lint**: no lint config exists in the repo. Use `uv run ruff check .` for quick linting (ruff must be installed separately: `uv pip install ruff`).
+- **No automated test suite** exists. The only test file is `test_download.py`, which requires live S3 credentials.
