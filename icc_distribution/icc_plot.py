@@ -1,6 +1,6 @@
 """
 ICC / ICCQ Distribution Plotter
-Reads an xlsx and saves PNG charts (x-axis zooms to data so curves are visible).
+Reads an xlsx and saves PNG charts with LSL/USL lines.
 """
 
 from __future__ import annotations
@@ -18,15 +18,20 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-# Default configs matching original ICC.py / ICCQ2.py
+# Per-file ICC limits; ICCQ is shared for all datasets.
+ICC_LIMITS = {
+    "2222qw2": {"lsl": 2.5, "usl": 146.5},
+    "111111": {"lsl": 2.5, "usl": 188.0},
+}
+DEFAULT_ICC_LIMITS = {"lsl": 2.5, "usl": 146.5}
+ICCQ_LIMITS = {"lsl": 3.75, "usl": 175.0}
+
 PLOTS = [
     {
         "column": 0,
         "name": "ICC",
         "title": "ICC Distribution",
         "xlabel": "ICC",
-        "usl": 950,
-        "lsl": -950,
         "output_suffix": "ICC_Distribution.png",
     },
     {
@@ -34,11 +39,16 @@ PLOTS = [
         "name": "ICCQ",
         "title": "ICCQ Distribution",
         "xlabel": "ICCQ",
-        "usl": 1200,
-        "lsl": -1200,
         "output_suffix": "ICCQ_Distribution.png",
     },
 ]
+
+
+def resolve_limits(stem: str, plot_name: str) -> tuple[float, float]:
+    if plot_name == "ICCQ":
+        return ICCQ_LIMITS["lsl"], ICCQ_LIMITS["usl"]
+    lim = ICC_LIMITS.get(stem, DEFAULT_ICC_LIMITS)
+    return lim["lsl"], lim["usl"]
 
 
 def load_column(df: pd.DataFrame, column: int) -> pd.Series:
@@ -73,15 +83,17 @@ def compute_stats(data: pd.Series, usl: float, lsl: float) -> dict:
     }
 
 
-def data_xlim(stats: dict) -> tuple[float, float]:
-    """Zoom to data so the curve is visible (not crushed by wide USL/LSL)."""
+def plot_xlim(stats: dict) -> tuple[float, float]:
+    """Include data + LSL/USL so spec lines are always visible."""
+    usl = stats["USL"]
+    lsl = stats["LSL"]
     mean = stats["Mean"]
     sigma = stats["Sigma"]
-    data_span = max(stats["Max_Value"] - stats["Min_Value"], 6 * sigma, 1.0)
-    pad = data_span * 0.25
-    x_min = min(stats["Min_Value"], mean - 4 * sigma) - pad
-    x_max = max(stats["Max_Value"], mean + 4 * sigma) + pad
-    return x_min, x_max
+    left = min(lsl, stats["Min_Value"], mean - 4 * sigma)
+    right = max(usl, stats["Max_Value"], mean + 4 * sigma)
+    span = max(right - left, 1.0)
+    pad = span * 0.08
+    return left - pad, right + pad
 
 
 def plot_distribution(
@@ -97,13 +109,12 @@ def plot_distribution(
     mean = stats["Mean"]
     sigma = stats["Sigma"]
 
-    x_min, x_max = data_xlim(stats)
+    x_min, x_max = plot_xlim(stats)
     x = np.linspace(x_min, x_max, 2000)
     y = norm.pdf(x, mean, sigma)
 
     fig, ax = plt.subplots(figsize=(10, 6), dpi=150)
 
-    # Actual data histogram for clear visual difference between datasets
     ax.hist(
         data,
         bins=min(60, max(20, int(np.sqrt(len(data))))),
@@ -124,20 +135,8 @@ def plot_distribution(
     )
     ax.fill_between(x, y, color="blue", alpha=0.12)
 
-    # Spec lines only when they fall inside the zoomed window
-    shown_specs: list[str] = []
-    if x_min <= lsl <= x_max:
-        ax.axvline(lsl, color="red", linestyle="--", linewidth=1.8, label=f"LSL ({lsl})")
-        shown_specs.append("LSL")
-    if x_min <= usl <= x_max:
-        ax.axvline(usl, color="red", linestyle="--", linewidth=1.8, label=f"USL ({usl})")
-        shown_specs.append("USL")
-
-    outside = []
-    if lsl < x_min or lsl > x_max:
-        outside.append(f"LSL={lsl} (outside view)")
-    if usl < x_min or usl > x_max:
-        outside.append(f"USL={usl} (outside view)")
+    ax.axvline(lsl, color="red", linestyle="--", linewidth=1.8, label=f"LSL ({lsl})")
+    ax.axvline(usl, color="red", linestyle="--", linewidth=1.8, label=f"USL ({usl})")
 
     info = (
         f"Max Value = {stats['Max_Value']:.3f}\n"
@@ -151,9 +150,6 @@ def plot_distribution(
         f"Cpk = {stats['Cpk']:.3f}\n"
         f"N = {stats['N']}"
     )
-    if outside:
-        info += "\n" + "\n".join(outside)
-
     ax.text(
         0.03,
         0.96,
@@ -175,10 +171,8 @@ def plot_distribution(
 
     y_bottom, y_top = ax.get_ylim()
     label_y = y_bottom - (y_top - y_bottom) * 0.06
-    if "LSL" in shown_specs:
-        ax.text(lsl, label_y, f"{lsl}", color="red", fontsize=11, ha="center")
-    if "USL" in shown_specs:
-        ax.text(usl, label_y, f"{usl}", color="red", fontsize=11, ha="center")
+    ax.text(lsl, label_y, f"{lsl}", color="red", fontsize=11, ha="center")
+    ax.text(usl, label_y, f"{usl}", color="red", fontsize=11, ha="center")
 
     plt.subplots_adjust(bottom=0.14)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -195,6 +189,8 @@ def print_stats(name: str, stats: dict) -> None:
     print(f"Min     = {stats['Min_Value']:.4f}")
     print(f"Mean    = {stats['Mean']:.4f}")
     print(f"Sigma   = {stats['Sigma']:.4f}")
+    print(f"LSL     = {stats['LSL']}")
+    print(f"USL     = {stats['USL']}")
     print(f"Cpu     = {stats['Cpu']:.4f}")
     print(f"Cpl     = {stats['Cpl']:.4f}")
     print(f"Cpk     = {stats['Cpk']:.4f}")
@@ -210,8 +206,9 @@ def run(input_file: Path, output_dir: Path) -> list[Path]:
     saved: list[Path] = []
 
     for cfg in PLOTS:
+        lsl, usl = resolve_limits(stem, cfg["name"])
         data = load_column(df, cfg["column"])
-        stats = compute_stats(data, cfg["usl"], cfg["lsl"])
+        stats = compute_stats(data, usl, lsl)
         out = output_dir / f"{stem}_{cfg['output_suffix']}"
         plot_distribution(
             data,
