@@ -84,7 +84,7 @@ def compute_stats(data: pd.Series, usl: float, lsl: float) -> dict:
 
 
 def plot_xlim(stats: dict) -> tuple[float, float]:
-    """Include data + LSL/USL so spec lines are always visible."""
+    """Include data + LSL/USL, with extra padding so lines are not flush with frame."""
     usl = stats["USL"]
     lsl = stats["LSL"]
     mean = stats["Mean"]
@@ -92,7 +92,7 @@ def plot_xlim(stats: dict) -> tuple[float, float]:
     left = min(lsl, stats["Min_Value"], mean - 4 * sigma)
     right = max(usl, stats["Max_Value"], mean + 4 * sigma)
     span = max(right - left, 1.0)
-    pad = span * 0.08
+    pad = span * 0.12
     return left - pad, right + pad
 
 
@@ -135,8 +135,23 @@ def plot_distribution(
     )
     ax.fill_between(x, y, color="blue", alpha=0.12)
 
-    ax.axvline(lsl, color="red", linestyle="--", linewidth=1.8, label=f"LSL ({lsl})")
-    ax.axvline(usl, color="red", linestyle="--", linewidth=1.8, label=f"USL ({usl})")
+    # Spec lines: thick, high z-order, clearly inset from axes frame
+    ax.axvline(
+        lsl,
+        color="#E10600",
+        linestyle="--",
+        linewidth=3.0,
+        zorder=5,
+        label=f"LSL ({lsl})",
+    )
+    ax.axvline(
+        usl,
+        color="#E10600",
+        linestyle="--",
+        linewidth=3.0,
+        zorder=5,
+        label=f"USL ({usl})",
+    )
 
     info = (
         f"Max Value = {stats['Max_Value']:.3f}\n"
@@ -169,10 +184,36 @@ def plot_distribution(
     ax.legend(loc="upper right", framealpha=0.9)
     ax.grid(True, alpha=0.25)
 
+    # Labels on the lines themselves (top + bottom) so they cannot be missed
     y_bottom, y_top = ax.get_ylim()
-    label_y = y_bottom - (y_top - y_bottom) * 0.06
-    ax.text(lsl, label_y, f"{lsl}", color="red", fontsize=11, ha="center")
-    ax.text(usl, label_y, f"{usl}", color="red", fontsize=11, ha="center")
+    ax.set_ylim(y_bottom, y_top * 1.08)
+    y_bottom, y_top = ax.get_ylim()
+    top_y = y_top * 0.92
+    bottom_y = y_bottom + (y_top - y_bottom) * 0.03
+    for xpos, name in ((lsl, f"LSL\n{lsl}"), (usl, f"USL\n{usl}")):
+        ax.text(
+            xpos,
+            top_y,
+            name,
+            color="#E10600",
+            fontsize=11,
+            fontweight="bold",
+            ha="center",
+            va="top",
+            zorder=6,
+            bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#E10600", alpha=0.9),
+        )
+        ax.text(
+            xpos,
+            bottom_y,
+            f"{xpos}",
+            color="#E10600",
+            fontsize=11,
+            fontweight="bold",
+            ha="center",
+            va="bottom",
+            zorder=6,
+        )
 
     plt.subplots_adjust(bottom=0.14)
     output_path.parent.mkdir(parents=True, exist_ok=True)
