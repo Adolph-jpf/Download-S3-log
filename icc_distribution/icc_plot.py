@@ -1,6 +1,6 @@
 """
 ICC / ICCQ Distribution Plotter
-Reads Book2.xlsx (or given xlsx) and saves PNG charts.
+Reads an xlsx and saves PNG charts (x-axis zooms to data so curves are visible).
 """
 
 from __future__ import annotations
@@ -27,16 +27,16 @@ PLOTS = [
         "xlabel": "ICC",
         "usl": 950,
         "lsl": -950,
-        "output": "ICC Distribution.png",
+        "output_suffix": "ICC_Distribution.png",
     },
     {
         "column": 1,
         "name": "ICCQ",
         "title": "ICCQ Distribution",
-        "xlabel": "ICC",
+        "xlabel": "ICCQ",
         "usl": 1200,
         "lsl": -1200,
-        "output": "ICCQ Distribution.png",
+        "output_suffix": "ICCQ_Distribution.png",
     },
 ]
 
@@ -73,6 +73,17 @@ def compute_stats(data: pd.Series, usl: float, lsl: float) -> dict:
     }
 
 
+def data_xlim(stats: dict) -> tuple[float, float]:
+    """Zoom to data so the curve is visible (not crushed by wide USL/LSL)."""
+    mean = stats["Mean"]
+    sigma = stats["Sigma"]
+    data_span = max(stats["Max_Value"] - stats["Min_Value"], 6 * sigma, 1.0)
+    pad = data_span * 0.25
+    x_min = min(stats["Min_Value"], mean - 4 * sigma) - pad
+    x_max = max(stats["Max_Value"], mean + 4 * sigma) + pad
+    return x_min, x_max
+
+
 def plot_distribution(
     data: pd.Series,
     stats: dict,
@@ -86,13 +97,23 @@ def plot_distribution(
     mean = stats["Mean"]
     sigma = stats["Sigma"]
 
-    margin = (usl - lsl) * 0.08
-    x_min = lsl - margin
-    x_max = usl + margin
+    x_min, x_max = data_xlim(stats)
     x = np.linspace(x_min, x_max, 2000)
     y = norm.pdf(x, mean, sigma)
 
     fig, ax = plt.subplots(figsize=(10, 6), dpi=150)
+
+    # Actual data histogram for clear visual difference between datasets
+    ax.hist(
+        data,
+        bins=min(60, max(20, int(np.sqrt(len(data))))),
+        density=True,
+        color="steelblue",
+        alpha=0.35,
+        edgecolor="white",
+        linewidth=0.4,
+        label="Data histogram",
+    )
 
     ax.plot(
         x,
@@ -101,10 +122,22 @@ def plot_distribution(
         linewidth=2,
         label=f"Normal Distribution (μ={mean:.2f}, σ={sigma:.2f})",
     )
-    ax.fill_between(x, y, color="blue", alpha=0.18)
+    ax.fill_between(x, y, color="blue", alpha=0.12)
 
-    ax.axvline(lsl, color="red", linestyle="--", linewidth=1.8, label=f"LSL ({lsl})")
-    ax.axvline(usl, color="red", linestyle="--", linewidth=1.8, label=f"USL ({usl})")
+    # Spec lines only when they fall inside the zoomed window
+    shown_specs: list[str] = []
+    if x_min <= lsl <= x_max:
+        ax.axvline(lsl, color="red", linestyle="--", linewidth=1.8, label=f"LSL ({lsl})")
+        shown_specs.append("LSL")
+    if x_min <= usl <= x_max:
+        ax.axvline(usl, color="red", linestyle="--", linewidth=1.8, label=f"USL ({usl})")
+        shown_specs.append("USL")
+
+    outside = []
+    if lsl < x_min or lsl > x_max:
+        outside.append(f"LSL={lsl} (outside view)")
+    if usl < x_min or usl > x_max:
+        outside.append(f"USL={usl} (outside view)")
 
     info = (
         f"Max Value = {stats['Max_Value']:.3f}\n"
@@ -118,6 +151,9 @@ def plot_distribution(
         f"Cpk = {stats['Cpk']:.3f}\n"
         f"N = {stats['N']}"
     )
+    if outside:
+        info += "\n" + "\n".join(outside)
+
     ax.text(
         0.03,
         0.96,
@@ -125,25 +161,26 @@ def plot_distribution(
         transform=ax.transAxes,
         fontsize=9,
         color="gray",
-        alpha=0.55,
+        alpha=0.75,
         verticalalignment="top",
-        bbox=dict(boxstyle="round", facecolor="white", edgecolor="gray", alpha=0.25),
+        bbox=dict(boxstyle="round", facecolor="white", edgecolor="gray", alpha=0.35),
     )
 
-    ax.set_xticks([])
-    ax.set_yticks([])
     ax.set_xlim(x_min, x_max)
     ax.set_xlabel(xlabel, fontsize=11)
-
-    y_bottom, y_top = ax.get_ylim()
-    label_y = y_bottom - (y_top - y_bottom) * 0.08
-    ax.text(lsl, label_y, f"{lsl}", color="red", fontsize=12, ha="center")
-    ax.text(usl, label_y, f"{usl}", color="red", fontsize=12, ha="center")
-
-    plt.subplots_adjust(bottom=0.18)
+    ax.set_ylabel("Density", fontsize=11)
     ax.set_title(title, fontsize=14, fontweight="bold")
     ax.legend(loc="upper right", framealpha=0.9)
+    ax.grid(True, alpha=0.25)
 
+    y_bottom, y_top = ax.get_ylim()
+    label_y = y_bottom - (y_top - y_bottom) * 0.06
+    if "LSL" in shown_specs:
+        ax.text(lsl, label_y, f"{lsl}", color="red", fontsize=11, ha="center")
+    if "USL" in shown_specs:
+        ax.text(usl, label_y, f"{usl}", color="red", fontsize=11, ha="center")
+
+    plt.subplots_adjust(bottom=0.14)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
@@ -169,16 +206,17 @@ def run(input_file: Path, output_dir: Path) -> list[Path]:
         raise FileNotFoundError(f"Input file not found: {input_file}")
 
     df = pd.read_excel(input_file)
+    stem = input_file.stem
     saved: list[Path] = []
 
     for cfg in PLOTS:
         data = load_column(df, cfg["column"])
         stats = compute_stats(data, cfg["usl"], cfg["lsl"])
-        out = output_dir / cfg["output"]
+        out = output_dir / f"{stem}_{cfg['output_suffix']}"
         plot_distribution(
             data,
             stats,
-            title=cfg["title"],
+            title=f"{cfg['title']} ({stem})",
             xlabel=cfg["xlabel"],
             output_path=out,
         )

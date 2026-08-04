@@ -30,6 +30,8 @@ def test_run_generates_pngs(tmp_path: Path):
     out_dir = tmp_path / "out"
     saved = run(xlsx, out_dir)
     assert len(saved) == 2
+    assert saved[0].name == "sample_ICC_Distribution.png"
+    assert saved[1].name == "sample_ICCQ_Distribution.png"
     for p in saved:
         assert p.exists()
         assert p.stat().st_size > 1000
