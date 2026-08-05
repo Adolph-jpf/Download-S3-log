@@ -18,20 +18,67 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-# Per-file ICC limits; ICCQ is shared for all datasets.
-ICC_LIMITS = {
-    "2222qw2": {"lsl": 2.5, "usl": 146.5},
-    "111111": {"lsl": 2.5, "usl": 188.0},
+# Per-dataset plot definitions: column, limits, output name.
+DATASET_PLOTS: dict[str, list[dict]] = {
+    "111111": [
+        {
+            "column": 1,
+            "name": "ICCQ",
+            "title": "ICCQ Distribution",
+            "xlabel": "ICCQ",
+            "lsl": 3.75,
+            "usl": 195.0,
+            "output_suffix": "ICCQ_LSL3.75_USL195.png",
+        },
+        {
+            "column": 0,
+            "name": "ICC",
+            "title": "ICC Distribution",
+            "xlabel": "ICC",
+            "lsl": 2.5,
+            "usl": 188.0,
+            "output_suffix": "ICC_LSL2.5_USL188.png",
+        },
+        {
+            "column": 0,
+            "name": "ICC",
+            "title": "ICC Distribution",
+            "xlabel": "ICC",
+            "lsl": 2.5,
+            "usl": 187.5,
+            "output_suffix": "ICC_LSL2.5_USL187.5.png",
+        },
+    ],
+    "2222qw2": [
+        {
+            "column": 0,
+            "name": "ICC",
+            "title": "ICC Distribution",
+            "xlabel": "ICC",
+            "lsl": 2.5,
+            "usl": 146.5,
+            "output_suffix": "ICC_Distribution.png",
+        },
+        {
+            "column": 1,
+            "name": "ICCQ",
+            "title": "ICCQ Distribution",
+            "xlabel": "ICCQ",
+            "lsl": 3.75,
+            "usl": 175.0,
+            "output_suffix": "ICCQ_Distribution.png",
+        },
+    ],
 }
-DEFAULT_ICC_LIMITS = {"lsl": 2.5, "usl": 146.5}
-ICCQ_LIMITS = {"lsl": 3.75, "usl": 175.0}
 
-PLOTS = [
+DEFAULT_PLOTS = [
     {
         "column": 0,
         "name": "ICC",
         "title": "ICC Distribution",
         "xlabel": "ICC",
+        "lsl": 2.5,
+        "usl": 146.5,
         "output_suffix": "ICC_Distribution.png",
     },
     {
@@ -39,17 +86,15 @@ PLOTS = [
         "name": "ICCQ",
         "title": "ICCQ Distribution",
         "xlabel": "ICCQ",
+        "lsl": 3.75,
+        "usl": 175.0,
         "output_suffix": "ICCQ_Distribution.png",
     },
 ]
 
 
-def resolve_limits(stem: str, plot_name: str) -> tuple[float, float]:
-    if plot_name == "ICCQ":
-        return ICCQ_LIMITS["lsl"], ICCQ_LIMITS["usl"]
-    lim = ICC_LIMITS.get(stem, DEFAULT_ICC_LIMITS)
-    return lim["lsl"], lim["usl"]
-
+def plots_for(stem: str) -> list[dict]:
+    return DATASET_PLOTS.get(stem, DEFAULT_PLOTS)
 
 def load_column(df: pd.DataFrame, column: int) -> pd.Series:
     if column >= df.shape[1]:
@@ -246,24 +291,24 @@ def run(input_file: Path, output_dir: Path) -> list[Path]:
     stem = input_file.stem
     saved: list[Path] = []
 
-    for cfg in PLOTS:
-        lsl, usl = resolve_limits(stem, cfg["name"])
+    for cfg in plots_for(stem):
+        lsl = float(cfg["lsl"])
+        usl = float(cfg["usl"])
         data = load_column(df, cfg["column"])
         stats = compute_stats(data, usl, lsl)
         out = output_dir / f"{stem}_{cfg['output_suffix']}"
         plot_distribution(
             data,
             stats,
-            title=f"{cfg['title']} ({stem})",
+            title=f"{cfg['title']} ({stem})  LSL={lsl} USL={usl}",
             xlabel=cfg["xlabel"],
             output_path=out,
         )
-        print_stats(cfg["name"], stats)
+        print_stats(f"{cfg['name']} LSL={lsl} USL={usl}", stats)
         print(f"Saved: {out.resolve()}")
         saved.append(out)
 
     return saved
-
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     here = Path(__file__).resolve().parent
