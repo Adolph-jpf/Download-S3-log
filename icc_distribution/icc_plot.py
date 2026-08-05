@@ -56,8 +56,8 @@ DATASET_PLOTS: dict[str, list[dict]] = {
             "title": "ICC Distribution",
             "xlabel": "ICC",
             "lsl": 2.5,
-            "usl": 146.5,
-            "output_suffix": "ICC_Distribution.png",
+            "usl": 146.0,
+            "output_suffix": "ICC_LSL2.5_USL146.png",
         },
         {
             "column": 1,
